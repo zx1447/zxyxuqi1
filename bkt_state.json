@@ -1,13 +1,13 @@
 {
-  "action": "wait",
+  "action": "renewed",
   "seconds_remaining": 24552,
-  "active_until": "2026-11-28T14:47:51.000Z",
+  "active_until": "2026-11-29T04:15:27.000Z",
   "can_renew": false,
-  "updated": "2026-11-28T07:58:38Z",
+  "updated": "2026-11-28T20:15:35Z",
   "solver": "browser",
   "proxy": true,
   "before_seconds": 0,
-  "after_seconds": 28790,
-  "gain_hours": 7.997222222222222,
-  "last_renew": "2026-11-27T21:26:19Z"
+  "after_seconds": 28791,
+  "gain_hours": 7.9975,
+  "last_renew": "2026-11-28T20:15:35Z"
 }
