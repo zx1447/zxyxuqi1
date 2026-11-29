@@ -104,3 +104,11 @@ class PowerTests(unittest.TestCase):
    self.assertFalse(m.ensure_running(BOT))
 
 if __name__=='__main__':unittest.main()
+
+class ReadJsonRetryTests(unittest.TestCase):
+ def test_retries_network_errors_then_succeeds(self):
+  with patch.object(m,'get',side_effect=[TimeoutError('t'),TimeoutError('t'),(200,'{"ok":1}')]),patch.object(m.time,'sleep',lambda s:None):
+   self.assertEqual(m.read_json('https://example.test'),{'ok':1})
+ def test_raises_after_all_tries(self):
+  with patch.object(m,'get',side_effect=TimeoutError('t')),patch.object(m.time,'sleep',lambda s:None):
+   with self.assertRaises(TimeoutError): m.read_json('https://example.test',tries=3)
