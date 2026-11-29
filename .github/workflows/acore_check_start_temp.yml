@@ -11,18 +11,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: acorehost
-      - name: Inspect and attempt start if needed
-        env:
-          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
-        run: |
-          python3 - <<'PYCODE'
-          import renew_acorehost as m
-          c,d=m.req('/api/client/servers',retries=1);print('LIST HTTP',c)
-          for s in (d.get('servers') or {}).get('data',[]):
-           if not str(s.get('uuid','')).startswith('23a11fd8'):continue
-           print('SERVER',s['uuid'][:8], 'suspended',s.get('is_suspended'),'transferring',s.get('is_transferring'),'status',s.get('status'),'auto_start',s.get('auto_start_behavior'),flush=True)
-           c,x=m.req('/api/client/servers/'+s['uuid'],retries=1);print('DETAIL HTTP',c,flush=True)
-           if c==200:
-            sv=x.get('server') or {};print('DETAIL suspended',sv.get('is_suspended'),'transferring',sv.get('is_transferring'),'status',sv.get('status'),'expiry',m.expiry_from(sv),flush=True)
-           c,x=m.req('/api/client/servers/'+s['uuid']+'/resources',retries=1);print('RESOURCES HTTP',c,'error' if c!=200 else 'state',str(m.errmsg(x))[:120] if c!=200 else (x.get('resources') or {}).get('state'),flush=True)
-          PYCODE
+      - name: Run unit tests only
+        run: python3 -m unittest -v test_renew_acorehost
