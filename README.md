@@ -9,3 +9,5 @@
 - restore 可能影响计划期限，语义未核明时不调用；挂起时仍会尝试启动并如实报告失败。
 - 当前已知 API 不提供计划到期时间，续期能力受阻；需要面板实际网络请求或其他可靠的到期接口。
 - 自测：`python -m unittest test_renew_acorehost`。API key 使用现有 Actions Secret。
+
+- 资源接口明确返回 409 `server is suspended` 且清单也显示挂起时，仍按要求尝试一次 `storage/start`；站点若提示存储转移未完成，明确报失败，不重复提交或盲目 restore。其他资源错误不假定为停机。

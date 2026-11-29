@@ -76,6 +76,11 @@ def get_state(uuid):
     try:
         code, d = req(f'/api/client/servers/{uuid}/resources', retries=1)
         r = d.get('resources') or {} if isinstance(d, dict) else {}
+        # Distinguish the panel's explicit suspension response from a network error.
+        # Suspended resources return 409 and provide no runtime state; storage/start
+        # can still be attempted once without asserting the server is offline.
+        if code == 409 and 'server is suspended' in errmsg(d).lower():
+            return 'suspended', 0, 0
         if code != 200 or not isinstance(r, dict):
             return '?', 0, 0
         return str(r.get('state') or '?').lower(), r.get('uptime') or 0, round((r.get('memory_bytes') or 0) / 1048576)
@@ -153,10 +158,18 @@ def ensure_running(uuid, listed_suspended):
     if state == '?':
         log('  ❌ 状态未知，不盲目发送启动命令')
         return False
+    if state == 'suspended' and not listed_suspended:
+        log('  ❌ 资源接口显示挂起但清单状态不一致；不盲目启动')
+        return False
+    if state == 'suspended':
+        log('  ⚠️ 面板确认挂起，按要求尝试一次 storage/start；不等于确认到期')
     # 面板已实抓的启动接口；不能续期也尝试启动。
     try:
         code, body = req(f'{EXT}/storage/start', method='POST', body={'server':uuid}, retries=1)
         log(f'  storage/start HTTP {code}')
+        if code == 422 and 'storage transfer' in errmsg(body).lower():
+            log('  ❌ 面板要求等待存储转移完成；启动未被接受')
+            return False
         if code in (200, 204) or 'storage transfer' in errmsg(body).lower():
             if wait_running(uuid): return True
             log('  ❌ 启动或存储传输后未确认 running')

@@ -26,6 +26,18 @@ class TestAcore(unittest.TestCase):
  def test_no_repeat_when_transfer(self):
   with patch.object(a,'get_state',return_value=('offline',0,0)),patch.object(a,'wait_running',return_value=False),patch.object(a,'req',return_value=(422,{'message':'Wait for the storage transfer'})) as req:
    self.assertFalse(a.ensure_running('id',False));req.assert_called_once()
+ def test_suspended_409_classified(self):
+  with patch.object(a,'req',return_value=(409,{'errors':['server is suspended']})):
+   self.assertEqual(a.get_state('id'),('suspended',0,0))
+ def test_other_409_not_assumed_suspended(self):
+  with patch.object(a,'req',return_value=(409,{'error':'node unavailable'})):
+   self.assertEqual(a.get_state('id'),('?',0,0))
+ def test_suspended_start_once_even_when_expiry_unknown(self):
+  with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'wait_running') as wait,patch.object(a,'req',return_value=(422,{'message':'Wait for the storage transfer to finish before starting'})) as req:
+   self.assertFalse(a.ensure_running('id',True));req.assert_called_once();wait.assert_not_called()
+ def test_disagreement_does_not_start(self):
+  with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'req') as req:
+   self.assertFalse(a.ensure_running('id',False));req.assert_not_called()
  def test_unknown_expiry_still_checks_and_no_restore(self):
   with patch.object(a,'get_details',return_value={}), patch.object(a,'ensure_running',return_value=True) as start,patch.object(a,'req') as req:
    ok,row=a.inspect_server({'uuid':'1','is_suspended':True});self.assertFalse(ok);start.assert_called_once();req.assert_not_called()
