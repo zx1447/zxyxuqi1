@@ -1,0 +1,31 @@
+name: Acore read-only after restore
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acorehost
+      - name: Inspect account server and resources
+        env:
+          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import renew_acorehost as m
+          code,j=m.req('/api/client/servers',retries=1);print('LIST HTTP',code,flush=True)
+          if code!=200:raise SystemExit(2)
+          servers=(j.get('servers') or {}).get('data') or []
+          matches=[x for x in servers if str(x.get('uuid','')).startswith('23a11fd8')]
+          if len(matches)!=1:print('target server not uniquely found');raise SystemExit(2)
+          a=matches[0];uid=a['uuid'];print('TARGET',uid[:8],'suspended',a.get('is_suspended'),'transferring',a.get('is_transferring'),'status',a.get('status'),flush=True)
+          c,d=m.req('/api/client/servers/'+uid,retries=1);print('DETAIL HTTP',c,flush=True)
+          if c==200:
+              server=d.get('server') or {};print('DETAIL suspended',server.get('is_suspended'),'transferring',server.get('is_transferring'),'status',server.get('status'),'expiry',m.expiry_from(server),flush=True)
+          c,d=m.req('/api/client/servers/'+uid+'/resources',retries=1);r=d.get('resources') if isinstance(d,dict) else None
+          print('RESOURCES HTTP',c,'state',r.get('state') if isinstance(r,dict) else None,'error',str(m.errmsg(d))[:120] if c!=200 else '',flush=True)
+          PYCODE
