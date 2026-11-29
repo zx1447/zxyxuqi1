@@ -29,18 +29,24 @@ FINAL_WAIT_SECONDS = 180
 def read_json(url, headers=None, tries=3, backoff=15):
     """Read-only GET with retries; transient panel timeouts must not kill a run.
 
+    probe.get() returns (code, body) for HTTP errors but lets network errors
+    (TimeoutError/URLError/OSError) propagate, so they are caught per attempt.
     Mutations never go through here and are never retried.
     """
     err = None
     for attempt in range(tries):
-        code, raw = get(url, headers)
-        if code == 200:
-            try:
-                return json.loads(raw)
-            except ValueError as exc:
-                err = exc
+        try:
+            code, raw = get(url, headers)
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            err = exc
         else:
-            err = RuntimeError('GET HTTP ' + str(code))
+            if code == 200:
+                try:
+                    return json.loads(raw)
+                except ValueError as exc:
+                    err = exc
+            else:
+                err = RuntimeError('GET HTTP ' + str(code))
         if attempt < tries - 1:
             time.sleep(backoff)
     raise err if err is not None else RuntimeError('GET failed')
@@ -251,19 +257,30 @@ def ensure_running(sid):
 
 def main():
     if not EMAIL: print('missing COALBYTE_EMAIL');return 2
+    owned=None
     try:
         obj=read_json(BASE+'/api/pelican/servers?'+urllib.parse.urlencode({'email':EMAIL}))
         if not obj.get('success') or not obj.get('userFound'):raise RuntimeError('account lookup failed')
         owned={x.get('identifier') for x in obj.get('servers',[]) if isinstance(x,dict)}
+    except Exception as exc:
+        # Panel API down must not stop row renewals: Supabase is independent
+        # and the row's email match is itself an ownership gate.
+        print('account lookup unavailable:',type(exc).__name__,str(exc)[:80],
+              '; relying on row email match',flush=True)
+    try:
         sb,key=discover()
     except Exception as exc:
-        print('initial check failed',type(exc).__name__,str(exc)[:100]);return 2
+        print('supabase discovery failed:',type(exc).__name__,str(exc)[:80],'; renewals skipped',flush=True)
+        sb=key=None
     all_ok=True
     for sid in SERVERS:
-        if sid not in owned:
+        if owned is not None and sid not in owned:
             print(sid,'not in account');all_ok=False;continue
-        try: renewed=renew_one(sb,key,sid,EMAIL)
-        except Exception as exc: print(sid,'renewal check failed',type(exc).__name__);renewed=False
+        if sb is None:
+            print(sid,'renewal skipped: no supabase config',flush=True);renewed=False
+        else:
+            try: renewed=renew_one(sb,key,sid,EMAIL)
+            except Exception as exc: print(sid,'renewal check failed',type(exc).__name__);renewed=False
         try: running=ensure_running(sid)
         except Exception as exc: print(sid,'power check failed',type(exc).__name__);running=False
         print(sid,'renewal_check',renewed,'running_verified',running,flush=True)
