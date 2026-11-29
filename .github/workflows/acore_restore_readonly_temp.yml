@@ -11,21 +11,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: acorehost
-      - name: Inspect account server and resources
+      - name: Check and start after restore
         env:
           ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
         run: |
           python3 - <<'PYCODE'
           import renew_acorehost as m
-          code,j=m.req('/api/client/servers',retries=1);print('LIST HTTP',code,flush=True)
-          if code!=200:raise SystemExit(2)
-          servers=(j.get('servers') or {}).get('data') or []
-          matches=[x for x in servers if str(x.get('uuid','')).startswith('23a11fd8')]
-          if len(matches)!=1:print('target server not uniquely found');raise SystemExit(2)
-          a=matches[0];uid=a['uuid'];print('TARGET',uid[:8],'suspended',a.get('is_suspended'),'transferring',a.get('is_transferring'),'status',a.get('status'),flush=True)
-          c,d=m.req('/api/client/servers/'+uid,retries=1);print('DETAIL HTTP',c,flush=True)
-          if c==200:
-              server=d.get('server') or {};print('DETAIL suspended',server.get('is_suspended'),'transferring',server.get('is_transferring'),'status',server.get('status'),'expiry',m.expiry_from(server),flush=True)
-          c,d=m.req('/api/client/servers/'+uid+'/resources',retries=1);r=d.get('resources') if isinstance(d,dict) else None
-          print('RESOURCES HTTP',c,'state',r.get('state') if isinstance(r,dict) else None,'error',str(m.errmsg(d))[:120] if c!=200 else '',flush=True)
+          code,j=m.req('/api/client/servers',retries=1)
+          if code!=200:print('LIST FAILED',code);raise SystemExit(2)
+          servers=(j.get('servers') or {}).get('data') or [];matches=[x for x in servers if str(x.get('uuid','')).startswith('23a11fd8')]
+          if len(matches)!=1:print('SERVER NOT UNIQUE');raise SystemExit(2)
+          s=matches[0];print('TARGET',s['uuid'][:8],'suspended',s.get('is_suspended'),flush=True)
+          if s.get('is_suspended') is not False:print('NO START: suspended or unknown');raise SystemExit(2)
+          ok=m.ensure_running(s['uuid'],False);print('RUNNING VERIFIED',ok,flush=True);raise SystemExit(0 if ok else 2)
           PYCODE
