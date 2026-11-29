@@ -1,8 +1,9 @@
 name: CoalByte Renew
 on:
   schedule:
-    # Minecraft plan grants only 90 min per renewal; run twice an hour.
-    - cron: '13,43 * * * *'
+    # Minecraft plan grants only 90 min per renewal; 15-min cadence absorbs
+    # GitHub cron delays (observed 20-60+ min) without the row ever lapsing.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
