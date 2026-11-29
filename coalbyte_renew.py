@@ -26,10 +26,24 @@ RECYCLE_WAIT_SECONDS = 60
 FINAL_WAIT_SECONDS = 180
 
 
-def read_json(url, headers=None):
-    code, raw = get(url, headers)
-    if code != 200: raise RuntimeError('GET HTTP ' + str(code))
-    return json.loads(raw)
+def read_json(url, headers=None, tries=3, backoff=15):
+    """Read-only GET with retries; transient panel timeouts must not kill a run.
+
+    Mutations never go through here and are never retried.
+    """
+    err = None
+    for attempt in range(tries):
+        code, raw = get(url, headers)
+        if code == 200:
+            try:
+                return json.loads(raw)
+            except ValueError as exc:
+                err = exc
+        else:
+            err = RuntimeError('GET HTTP ' + str(code))
+        if attempt < tries - 1:
+            time.sleep(backoff)
+    raise err if err is not None else RuntimeError('GET failed')
 
 
 def row_url(sb, sid, email=None, status=None, expiry=None):
@@ -183,7 +197,7 @@ def power(sid, signal):
 
 def real_state(sid):
     import websocket
-    creds=read_json(BASE+'/api/pelican/websocket?'+urllib.parse.urlencode({'id':sid}))
+    creds=read_json(BASE+'/api/pelican/websocket?'+urllib.parse.urlencode({'id':sid}),tries=2,backoff=8)
     if not creds.get('success') or not creds.get('socket') or not creds.get('token'):raise RuntimeError('WebSocket credentials unavailable')
     address=urllib.parse.urlsplit(creds['socket'])
     if address.scheme!='wss' or not address.hostname:raise RuntimeError('unexpected websocket address')
