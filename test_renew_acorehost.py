@@ -17,9 +17,15 @@ class TestAcore(unittest.TestCase):
    self.assertEqual(a.renew_server('id',now+3600),(True,'renewed'))
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={}):
    self.assertEqual(a.renew_server('id',now+3600),(False,'unverified'))
- def test_starting_wait_no_restart(self):
-  with patch.object(a,'get_state',return_value=('starting',500,100)), patch.object(a,'wait_running',return_value=False), patch.object(a,'req') as req:
-   self.assertFalse(a.ensure_running('id',False));req.assert_not_called()
+ def test_starting_counts_nonstopped_no_restart(self):
+  with patch.object(a,'get_state',return_value=('starting',500,100)), patch.object(a,'wait_running') as wait, patch.object(a,'req') as req:
+   self.assertTrue(a.ensure_running('id',False));req.assert_not_called();wait.assert_not_called()
+ def test_starting_suspended_disagreement_fails(self):
+  with patch.object(a,'get_state',return_value=('starting',500,100)), patch.object(a,'req') as req:
+   self.assertFalse(a.ensure_running('id',True));req.assert_not_called()
+ def test_wait_accepts_starting_without_claiming_running(self):
+  with patch.object(a,'get_state',return_value=('starting',500,100)),patch.object(a.time,'sleep'):
+   self.assertTrue(a.wait_running('id',seconds=10))
  def test_offline_still_tries_start(self):
   with patch.object(a,'get_state',return_value=('offline',0,0)), patch.object(a,'wait_running',return_value=True), patch.object(a,'req',return_value=(200,{})) as req:
    self.assertTrue(a.ensure_running('id',False));self.assertEqual(req.call_args.kwargs['body'],{'server':'id'})

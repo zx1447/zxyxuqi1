@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AcoreHost 独立续期检查：站点窗口、到期复查与启动状态核验。
 
-每台只计一次；不能续也检查并尝试启动。starting 不等于 running。
+每台只计一次；不能续也检查并尝试启动。按用户要求 starting 算非停止，但不假称 running。
 到期时间未知时不续期；续期后必须核对到期时间。
 """
 import json
@@ -68,7 +68,7 @@ def errmsg(d):
     return str(d)
 
 
-# 单服只计一次；只有 confirmed running 才算运行成功。
+# 单服只计一次；按用户要求 running / starting 均算非停止，仍如实记录状态。
 POWER_WAIT = 90
 
 
@@ -138,6 +138,9 @@ def wait_running(uuid, seconds=POWER_WAIT):
         final, uptime, mem = get_state(uuid)
         log(f'  运行复查 {(i+1)*10}s: {final}')
         if final == 'running': return True
+        if final == 'starting':
+            log('  ✅ starting：符合用户的非停止条件，尚未确认 running')
+            return True
     return False
 
 
@@ -150,10 +153,16 @@ def ensure_running(uuid, listed_suspended):
             return False
         log('  ✅ 已确认 running')
         return True
-    if state in ('starting', 'stopping', 'restarting', 'installing', 'restoring'):
+    if state == 'starting':
+        if listed_suspended:
+            log('  ❌ 状态 starting 但面板仍挂起，无法确认正常')
+            return False
+        log('  ✅ starting：符合用户的非停止条件，尚未确认 running；不重复启动')
+        return True
+    if state in ('stopping', 'restarting', 'installing', 'restoring'):
         log(f'  ⏳ {state} 为过渡状态，等待复查，不重复发送启动')
         if wait_running(uuid): return True
-        log('  ❌ 过渡状态未变为 running')
+        log('  ❌ 过渡状态未确认非停止')
         return False
     if state == '?':
         log('  ❌ 状态未知，不盲目发送启动命令')
@@ -172,7 +181,7 @@ def ensure_running(uuid, listed_suspended):
             return False
         if code in (200, 204) or 'storage transfer' in errmsg(body).lower():
             if wait_running(uuid): return True
-            log('  ❌ 启动或存储传输后未确认 running')
+            log('  ❌ 启动或存储传输后未确认非停止')
             return False
     except Exception as e:
         # 未知是否送达，避免重复触发。
@@ -184,9 +193,9 @@ def ensure_running(uuid, listed_suspended):
     except Exception as e:
         log(f'  ⚠️ power/start 异常: {type(e).__name__}')
     if wait_running(uuid):
-        log('  ✅ 已确认 running')
+        log('  ✅ 已确认服务器非停止（以复查日志中状态为准）')
         return True
-    log('  ❌ 不能确认服务器 running')
+    log('  ❌ 不能确认服务器非停止')
     return False
 
 
@@ -238,12 +247,12 @@ def inspect_server(server):
     if isinstance(latest.get('is_suspended'), bool):
         suspended = latest['is_suspended']
     try:
-        running = ensure_running(uuid, suspended)
+        state_ok = ensure_running(uuid, suspended)
     except Exception as e:
         log(f'  ❌ 运行状态检查异常: {type(e).__name__}')
-        running = False
-    ok = renew_ok and running
-    return ok, (uuid[:8], name, '✅' if ok else '❌', f'续期={renew_state}, running={running}')
+        state_ok = False
+    ok = renew_ok and state_ok
+    return ok, (uuid[:8], name, '✅' if ok else '❌', f'续期={renew_state}, 非停止={state_ok}')
 
 
 def pass_once():
