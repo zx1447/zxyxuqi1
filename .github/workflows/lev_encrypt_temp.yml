@@ -1,0 +1,24 @@
+name: Temporary encrypt authorized Lev secret
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  encrypt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install -q pynacl
+      - name: Encrypt selected existing secret for target repository
+        env:
+          SOURCE: ${{ secrets.BOTSTABLE_DISCORD_TOKEN }}
+          TARGET_PUBLIC_KEY: i3XGacoS5bk/8Idr81Fhi75zgSsSSeqKBAsrSA9GY3Q=
+        run: |
+          python3 - <<'PYCODE'
+          import os,base64
+          from nacl.public import PublicKey,SealedBox
+          secret=os.environ['SOURCE'].strip()
+          if not secret:raise SystemExit('Source secret missing')
+          key=PublicKey(base64.b64decode(os.environ['TARGET_PUBLIC_KEY']))
+          print('ENCRYPTED_VALUE='+base64.b64encode(SealedBox(key).encrypt(secret.encode())).decode(),flush=True)
+          PYCODE
