@@ -1,0 +1,27 @@
+name: Acore temporary status check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acorehost
+      - name: Read account server and resources
+        env:
+          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import renew_acorehost as m
+          code,j=m.req('/api/client/servers',retries=1);print('LIST HTTP',code,flush=True)
+          if code!=200:raise SystemExit(2)
+          matches=[x for x in (j.get('servers') or {}).get('data',[]) if str(x.get('uuid','')).startswith('23a11fd8')]
+          if len(matches)!=1:print('TARGET not found');raise SystemExit(2)
+          s=matches[0];uid=s['uuid'];print('SERVER',uid[:8],'suspended',s.get('is_suspended'),'transferring',s.get('is_transferring'),flush=True)
+          c,d=m.req('/api/client/servers/'+uid,retries=1);p=(d.get('server') or {}) if c==200 else {};print('DETAIL HTTP',c,'expiry',m.expiry_from(p),flush=True)
+          c,d=m.req('/api/client/servers/'+uid+'/resources',retries=1);r=(d.get('resources') or {}) if c==200 else {};print('RESOURCE HTTP',c,'state',r.get('state'),'uptime',r.get('uptime'),'memory_bytes',r.get('memory_bytes'),flush=True)
+          PYCODE
