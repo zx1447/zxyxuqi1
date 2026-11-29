@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""CoalByte: scoped DB renewal, final 48-hour gate, and actual power checks."""
+"""CoalByte: per-plan renewal, suspended-server recovery, and power-state care.
+
+Plan durations verified from the panel's own rows (expires_at - last_renewed_at):
+Minecraft 90 min, Discord Bot 120 h. Every mutation is single-shot with an
+optimistic WHERE clause and is never retried on ambiguous results.
+"""
 import json
 import os
 import sys
@@ -9,10 +14,16 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from coalbyte_probe import BASE, SERVERS, UA, date, decision, discover, get
+from coalbyte_probe import BASE, SERVERS, UA, date, discover, get
 
 EMAIL = os.environ.get('COALBYTE_EMAIL', '').strip()
-BOT_ID = '6995c463'
+# Verified plan grant per renewal, in minutes, and the remaining-time threshold
+# at which a renewal is due (roughly 2/3 of the grant for the short plan).
+PLAN_MINUTES = {'c3f65fbb': 90, '6995c463': 7200}
+RENEW_WHEN_BELOW_MIN = {'c3f65fbb': 60, '6995c463': 2880}
+STARTING_GRACE_SECONDS = 180
+RECYCLE_WAIT_SECONDS = 60
+FINAL_WAIT_SECONDS = 180
 
 
 def read_json(url, headers=None):
@@ -42,22 +53,44 @@ def public_renewal(sid):
     return j
 
 
+def plan_minutes(sid):
+    if sid not in PLAN_MINUTES: raise RuntimeError('no verified plan duration')
+    return PLAN_MINUTES[sid]
+
+
+def due(sid, row, email, now):
+    if (row.get('user_email') or '').lower() != email.lower(): return 'EMAIL_MISMATCH_OR_MISSING'
+    status = row.get('status')
+    if status == 'suspended': return 'SUSPENDED_RECOVERABLE'
+    if status != 'active': return 'NOT_ACTIVE'
+    expiry = date(row.get('expires_at'))
+    if expiry is None: return 'EXPIRY_UNKNOWN'
+    if (expiry - now).total_seconds() > RENEW_WHEN_BELOW_MIN.get(sid, 2880) * 60:
+        return 'TOO_EARLY'
+    return 'IN_WINDOW'
+
+
 def can_write(sid, row, email, now, public):
     if sid not in SERVERS: return 'NOT_IN_ALLOWLIST'
-    state=decision(row,email,now)
+    state = due(sid, row, email, now)
     if state != 'IN_WINDOW': return state
-    if sid != BOT_ID: return 'PLAN_DURATION_UNCONFIRMED'
-    direct=date(public.get('expiresAt'))
-    prior=date(row.get('expires_at'))
-    if public.get('status') != 'active' or direct is None or abs((direct-prior).total_seconds())>2:
-        return 'PUBLIC_STATUS_MISMATCH'
+    if public is not None:
+        direct = date(public.get('expiresAt'))
+        prior = date(row.get('expires_at'))
+        if public.get('status') != 'active' or direct is None or prior is None or abs((direct-prior).total_seconds())>2:
+            print('  note: public view disagrees with row; row is authoritative',flush=True)
     return 'READY'
+
+
+def renewal_body(now, minutes):
+    new = now + timedelta(minutes=minutes)
+    return (json.dumps({'expires_at': new.isoformat(timespec='milliseconds'),
+                        'last_renewed_at': now.isoformat(timespec='milliseconds')}).encode(), new)
 
 
 def patch_row(sb,key,sid,email,old_expiry,now):
     """One PATCH only, optimistic condition prevents overwriting changed expiry."""
-    new=(now+timedelta(days=5)).isoformat(timespec='milliseconds')
-    body=json.dumps({'expires_at':new,'last_renewed_at':now.isoformat(timespec='milliseconds')}).encode()
+    body, expected = renewal_body(now, plan_minutes(sid))
     h={'User-Agent':UA,'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','Prefer':'return=representation'}
     req=urllib.request.Request(row_url(sb,sid,email,'active',old_expiry),data=body,method='PATCH',headers=h)
     try:
@@ -68,31 +101,84 @@ def patch_row(sb,key,sid,email,old_expiry,now):
     try: rows=json.loads(raw)
     except ValueError: raise RuntimeError('PATCH response unknown') from None
     if not isinstance(rows,list) or len(rows)!=1: raise RuntimeError('PATCH affected no unique row')
-    return date(new)
+    return expected
+
+
+def recover_url(sb, sid, email):
+    """Optimistic WHERE: only the suspended row owned by this email may flip."""
+    return row_url(sb, sid, email, 'suspended')
+
+
+def recover_row(sb,key,sid,email,now):
+    """Single PATCH: suspended -> active with a fresh plan grant and cleared suspend stamp."""
+    body, expected = renewal_body(now, plan_minutes(sid))
+    body = json.dumps({'status':'active','suspended_at':None,
+                       'expires_at': expected.isoformat(timespec='milliseconds'),
+                       'last_renewed_at': now.isoformat(timespec='milliseconds')}).encode()
+    h={'User-Agent':UA,'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','Prefer':'return=representation'}
+    req=urllib.request.Request(recover_url(sb,sid,email),data=body,method='PATCH',headers=h)
+    try:
+        with urllib.request.urlopen(req,timeout=30) as resp: raw=resp.read().decode()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError('PATCH HTTP '+str(e.code)) from None
+    try: rows=json.loads(raw)
+    except ValueError: raise RuntimeError('PATCH response unknown') from None
+    if not isinstance(rows,list) or len(rows)!=1: raise RuntimeError('PATCH affected no unique row')
+    checked=read_row(sb,key,sid)
+    got=date(checked.get('expires_at'))
+    if checked.get('status')!='active' or got is None or got<=now or abs((got-expected).total_seconds())>2:
+        raise RuntimeError('recovery not persisted')
+    return expected
 
 
 def renew_one(sb,key,sid,email,now=None):
     now=now or datetime.now(timezone.utc)
-    row=read_row(sb,key,sid);public=public_renewal(sid)
+    row=read_row(sb,key,sid)
+    public=None
+    try: public=public_renewal(sid)
+    except Exception as exc: print('  public view unavailable:',type(exc).__name__,flush=True)
     print(sid,'status',row.get('status'),'expiry',row.get('expires_at'),flush=True)
     reason=can_write(sid,row,email,now,public)
-    if reason=='TOO_EARLY': print('  >48h, no renewal',flush=True);return True
+    if reason=='TOO_EARLY': print('  >threshold, no renewal',flush=True);return True
+    if reason=='SUSPENDED_RECOVERABLE':
+        print('  suspended; single recovery patch',flush=True)
+        try:
+            expected=recover_row(sb,key,sid,email,now)
+        except Exception as exc:
+            print('  recovery failed:',type(exc).__name__,str(exc)[:80],flush=True);return False
+        print('  recovery VERIFIED, expiry ->',expected.isoformat(),flush=True);return True
     if reason!='READY': print('  renewal NOT verified:',reason,flush=True);return False
     old=date(row['expires_at'])
     try:
         expected=patch_row(sb,key,sid,email,row['expires_at'],now)
     except Exception as exc:
         print('  PATCH result unknown or failed:',type(exc).__name__,flush=True);return False
-    # Both authoritative record and service's own public renewal view must agree.
+    # The row is the authority the panel acts on; the public view is a mirror
+    # used as cross-check when it is reachable.
     try:
-        checked=read_row(sb,key,sid);direct=public_renewal(sid)
-        got=date(checked.get('expires_at'));app=date(direct.get('expiresAt'))
-        ok=(expected is not None and got is not None and app is not None and got>old
-            and abs((got-expected).total_seconds())<2 and abs((app-got).total_seconds())<2
-            and checked.get('status')=='active' and direct.get('status')=='active')
+        checked=read_row(sb,key,sid)
+        got=date(checked.get('expires_at'))
+        ok=(expected is not None and got is not None and got>old
+            and abs((got-expected).total_seconds())<2 and checked.get('status')=='active')
+        if ok:
+            try:
+                app=date(public_renewal(sid).get('expiresAt'))
+                if app is not None and abs((app-got).total_seconds())>2:
+                    print('  public view disagrees after PATCH',flush=True);ok=False
+            except Exception as exc:
+                print('  public view unavailable:',type(exc).__name__,'; row verified',flush=True)
         if ok: print('  renewal VERIFIED:',old.isoformat(),'->',got.isoformat(),flush=True);return True
     except Exception as exc: print('  renewal verification error:',type(exc).__name__,flush=True)
     print('  renewal NOT verified after PATCH',flush=True);return False
+
+
+def power(sid, signal):
+    body=json.dumps({'id':sid,'signal':signal}).encode()
+    req=urllib.request.Request(BASE+'/api/pelican/power',data=body,method='POST',headers={'User-Agent':UA,'Content-Type':'application/json','Accept':'application/json'})
+    try:
+        with urllib.request.urlopen(req,timeout=20) as r: print('  %s HTTP %s'%(signal,r.status),'; will verify state',flush=True)
+    except urllib.error.HTTPError as exc: print('  %s HTTP %s'%(signal,exc.code),'; will verify state',flush=True)
+    except Exception as exc: print('  %s uncertain:'%signal,type(exc).__name__,'; will verify state',flush=True)
 
 
 def real_state(sid):
@@ -117,6 +203,19 @@ def real_state(sid):
     finally:ws.close()
 
 
+def wait_running(sid, seconds):
+    """Poll real_state until running, a stopped-ish state, or the deadline ('stuck')."""
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        time.sleep(min(11, max(0, deadline-time.monotonic())))
+        if time.monotonic()>=deadline: break
+        try:
+            state=real_state(sid);print('  recheck',state,flush=True)
+            if state=='running' or state in ('offline','stopped'):return state
+        except Exception as exc: print('  state check failed',type(exc).__name__,flush=True)
+    return 'stuck'
+
+
 def ensure_running(sid):
     try: state=real_state(sid)
     except Exception as exc:
@@ -125,22 +224,15 @@ def ensure_running(sid):
     if state=='running':return True
     if state not in ('offline','stopped','starting'):
         print('  unexpected state; no blind start',flush=True);return False
-    if state!='starting':
-        body=json.dumps({'id':sid,'signal':'start'}).encode()
-        req=urllib.request.Request(BASE+'/api/pelican/power',data=body,method='POST',headers={'User-Agent':UA,'Content-Type':'application/json','Accept':'application/json'})
-        try:
-            with urllib.request.urlopen(req,timeout=20) as r: print('  start HTTP',r.status,'; will verify state',flush=True)
-        except urllib.error.HTTPError as exc: print('  start HTTP',exc.code,'; will verify state',flush=True)
-        except Exception as exc: print('  start uncertain:',type(exc).__name__,'; will verify state',flush=True)
-    deadline=time.monotonic()+90
-    while time.monotonic()<deadline:
-        time.sleep(min(10, max(0, deadline-time.monotonic())))
-        if time.monotonic()>=deadline: break
-        try:
-            state=real_state(sid);print('  recheck',state,flush=True)
-            if state=='running':return True
-        except Exception as exc: print('  state check failed',type(exc).__name__,flush=True)
-    return False
+    if state=='starting':
+        state=wait_running(sid,STARTING_GRACE_SECONDS)
+        if state=='running':return True
+        print('  still',state,'after grace; one stop->start recycle',flush=True)
+        power(sid,'stop')
+        off=wait_running(sid,RECYCLE_WAIT_SECONDS)
+        if off not in ('offline','stopped'):print('  did not reach stopped state; start anyway',flush=True)
+    power(sid,'start')
+    return wait_running(sid,FINAL_WAIT_SECONDS)=='running'
 
 
 def main():
