@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""AcoreHost 独立续期检查：站点窗口、到期复查与启动状态核验。
+"""AcoreHost 独立续期检查：每轮直接尝试续期，续完启动。
 
-每台只计一次；不能续也检查并尝试启动。按用户要求 starting 算非停止，但不假称 running。
-到期时间未知时不续期；续期后必须核对到期时间。
+每台只计一次；每轮直接调续期接口（未到 8 小时窗口返回 422 算未到时间，不算失败），
+挂起先 restore 解挂，再续期，再启动。按用户要求 starting 算非停止，但不假称 running。
+到期时间 API 不给，不读也不复核。
 """
 import json
 import os
@@ -94,35 +95,6 @@ def get_details(uuid):
     except Exception:
         pass
     return {}
-
-
-def expiry_from(server):
-    """只接受明确的计划到期字段；不猜 created/updated/节点运行时间。"""
-    from datetime import datetime, timezone
-    if not isinstance(server, dict):
-        return None
-    candidates = []
-    for key in ('expires_at', 'expiry_at', 'expiration_date', 'expiresAt', 'plan_expires_at', 'plan_expiry'):
-        if server.get(key) is not None:
-            candidates.append(server[key])
-    for key in ('plan', 'server_plan', 'serverplans', 'renewal'):
-        nested = server.get(key)
-        if isinstance(nested, dict):
-            for field in ('expires_at', 'expiry_at', 'expiration_date', 'expiresAt'):
-                if nested.get(field) is not None:
-                    candidates.append(nested[field])
-    for value in candidates:
-        try:
-            if isinstance(value, (int,float)) and not isinstance(value,bool):
-                stamp = float(value)
-                if stamp > 1e11: stamp /= 1000
-                if 946684800 < stamp < 4102444800: return stamp
-            if isinstance(value,str):
-                parsed = datetime.fromisoformat(value.replace('Z','+00:00'))
-                if parsed.tzinfo is not None: return parsed.astimezone(timezone.utc).timestamp()
-        except (ValueError, OverflowError):
-            pass
-    return None
 
 
 def status_summary(state, uptime, memory):
@@ -225,13 +197,9 @@ def ensure_running(uuid, listed_suspended):
     return False
 
 
-def renew_server(uuid, old_expiry):
-    if old_expiry is None:
-        log('  ❌ 计划到期时间未知：无法核实是否进入最后 48 小时，跳过续期')
-        return False, 'expiry_unknown'
-    if old_expiry - time.time() > 48*3600:
-        log('  ⏳ 剩余超过 48 小时，本轮不续期')
-        return True, 'not_due'
+def renew_server(uuid):
+    """每轮都直接尝试续期，不读到期时间（API 不给到期字段）。
+    未到 8 小时窗口返回 422 视为未到时间（通过）；renewed=true 即算续上。"""
     try:
         code, data = req(f'{EXT}/renew', method='POST', body={'server':uuid}, retries=1)
     except Exception as e:
@@ -239,21 +207,12 @@ def renew_server(uuid, old_expiry):
         return False, 'error'
     msg = errmsg(data)
     if code == 422 and 'renewal is available when less than 8 hours remain' in msg.lower():
-        log('  ⏳ 站点返回未到续期窗口')
+        log('  ⏳ 未到续期窗口（到期前 8 小时内才可续），本轮跳过')
         return True, 'not_due'
     if code != 200 or not isinstance(data,dict) or data.get('renewed') is not True:
         log(f'  ❌ 续期未确认: HTTP {code}, {msg[:150]}')
         return False, 'error'
-    log('  ⏳ 续期接口报告 renewed=true，正在复核计划到期时间')
-    time.sleep(3)
-    new_expiry = expiry_from(get_details(uuid))
-    if old_expiry is None or new_expiry is None:
-        log('  ❌ 到期时间不可读，无法核实续期是否生效')
-        return False, 'unverified'
-    if new_expiry <= old_expiry:
-        log('  ❌ 到期时间未延后，续期未核实')
-        return False, 'unverified'
-    log(f'  ✅ 已核实到期时间后移: {old_expiry:.0f} → {new_expiry:.0f}')
+    log('  ✅ 续期成功 renewed=true（到期时间 API 不可读，不再复核后移）')
     return True, 'renewed'
 
 
@@ -264,12 +223,14 @@ def inspect_server(server):
         return False, ('—',server.get('name','?'),'❌','缺 ID')
     name=server.get('name','?');suspended=server.get('is_suspended') is True
     log(f'-- [{uuid[:8]}] {name} | suspended={suspended} --')
-    old_expiry = expiry_from(get_details(uuid)) or expiry_from(server)
-    renew_ok, renew_state = renew_server(uuid, old_expiry)
-    # restore 只用于解除挂起以便启动（ensure_running 内调用），不用它绕过续期门槛。
-    # 实测 restore 不改套餐描述（仍为 Minecraft Big plan），只解挂并触发存储转移。
+    # 挂起先 restore 解挂，否则续期接口直接 422 拒绝；解挂后每轮直接尝试续期，再启动。
     if suspended:
-        log('  ⚠️ 服务器处于挂起状态；ensure_running 将尝试 restore 解除挂起')
+        log('  ⚠️ 服务器处于挂起状态；先 restore 解除挂起再续期')
+        if restore_server(uuid):
+            suspended = False
+        else:
+            log('  ❌ restore 未能解除挂起；仍尝试续期与启动，失败则本轮不通过')
+    renew_ok, renew_state = renew_server(uuid)
     latest = get_details(uuid)
     if isinstance(latest.get('is_suspended'), bool):
         suspended = latest['is_suspended']
