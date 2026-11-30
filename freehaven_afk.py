@@ -7,6 +7,7 @@ Server-side facts (probed 2026-11-30 with a live account):
 - POST /api/credits/earn/claim {sessionId} -> {reward, credits, earnedToday, limit}
   too early -> {remainingSec}; cap reached -> {code:"daily_limit", earnedToday}
 Per-claim reward, daily cap and watchSeconds always come from the API, never hardcoded.
+One successful claim per run (50 credits); later runs claim the remaining daily quota.
 """
 import json
 import os
@@ -87,11 +88,9 @@ def main():
                 print('claim #%d OK: +%s credits (balance %s, earnedToday %s/%s)'
                       % (claimed, r.get('reward'), r.get('credits'),
                          r.get('earnedToday'), r.get('limit')), flush=True)
-                if r.get('earnedToday') is not None and r.get('limit') is not None \
-                        and r['earnedToday'] >= r['limit']:
-                    print('daily limit reached; done for today', flush=True)
-                    break
-                time.sleep(random.uniform(2, 6))
+                # 每轮只领一次（50 积分）就收工，把剩下的每日额度留给后面的轮次，
+                # 这样每一轮至少都有 50 积分，不会第一轮就把 12 次全领完。
+                break
             elif r.get('remainingSec'):
                 print('claim too early, %ss remaining; re-waiting' % r['remainingSec'], flush=True)
                 time.sleep(int(r['remainingSec']) + 1)
