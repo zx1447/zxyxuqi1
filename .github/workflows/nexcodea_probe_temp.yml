@@ -1,0 +1,52 @@
+name: Temporary NexCodea read-only probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: pip install -q selenium beautifulsoup4 requests
+      - name: Browser login and inspect account
+        env:
+          NEXCODEA_USERNAME: ${{ secrets.NEXCODEA_USERNAME }}
+          NEXCODEA_PASSWORD: ${{ secrets.NEXCODEA_PASSWORD }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,time,re,urllib.parse
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.support.ui import WebDriverWait
+          from selenium.webdriver.support import expected_conditions as EC
+          from bs4 import BeautifulSoup
+          opt=webdriver.ChromeOptions();opt.add_argument('--headless=new');opt.add_argument('--no-sandbox');opt.add_argument('--disable-dev-shm-usage');opt.add_argument('--no-proxy-server');opt.add_argument('--window-size=1366,900')
+          d=webdriver.Chrome(options=opt);d.set_page_load_timeout(40)
+          try:
+              d.get('https://clientes.nexcodea.com/login');print('LOGIN PAGE',urllib.parse.urlparse(d.current_url).path,'TITLE',d.title[:100],flush=True)
+              d.find_element(By.NAME,'email').send_keys(os.environ['NEXCODEA_USERNAME']);d.find_element(By.NAME,'password').send_keys(os.environ['NEXCODEA_PASSWORD'])
+              frames=d.find_elements(By.CSS_SELECTOR,'iframe[src*="recaptcha/api2/anchor"]');print('RECAPTCHA FRAME',len(frames),flush=True)
+              if not frames:raise SystemExit(3)
+              d.switch_to.frame(frames[0]);WebDriverWait(d,20).until(EC.element_to_be_clickable((By.ID,'recaptcha-anchor'))).click();d.switch_to.default_content();time.sleep(6)
+              value=d.execute_script("return document.querySelector('[name=g-recaptcha-response]')?.value || ''");print('RECAPTCHA COMPLETED',bool(value),flush=True)
+              if not value:raise SystemExit(3)
+              d.find_element(By.CSS_SELECTOR,'form button[type=submit]').click();time.sleep(6)
+              path=urllib.parse.urlparse(d.current_url).path;print('POST LOGIN PATH',path,flush=True)
+              if path=='/login':
+                  text=d.find_element(By.TAG_NAME,'body').text;text=re.sub(r'[\w.+-]+@[\w.-]+','[email]',text);print('LOGIN FEEDBACK',text[:1200],flush=True);raise SystemExit(2)
+              d.get('https://clientes.nexcodea.com/tiempo-gratis');time.sleep(4);print('FREE TIME PAGE',urllib.parse.urlparse(d.current_url).path,flush=True)
+              text=d.find_element(By.TAG_NAME,'body').text;text=re.sub(r'[\w.+-]+@[\w.-]+','[email]',text);print('FREE PAGE TEXT',text[:11000],flush=True)
+              soup=BeautifulSoup(d.page_source,'html.parser')
+              for f in soup.find_all('form'):print('FORM',f.get('method'),f.get('action'),[(x.get('name'),x.get('type')) for x in f.find_all(['input','button','select'])],flush=True)
+              for a in soup.find_all('a'):
+                  href=a.get('href','');txt=a.get_text(' ',strip=True)
+                  if re.search('service|servicio|server|servidor|gratis|renov|tiempo',href+' '+txt,re.I):print('LINK',txt[:80],href.split('?')[0][:250],flush=True)
+              for script in soup.find_all('script'):
+                  text=script.string or ''
+                  if any(q in text.lower() for q in ['anuncio/completar','tiempo-gratis','adframe','adblock']):
+                      print('SCRIPT RELEVANT KEYWORDS',[q for q in ['anuncio/completar','tiempo-gratis','adframe','adblock','setinterval','fetch(','axios','csrf','segundos','30','60'] if q in text.lower()],flush=True)
+                      text=re.sub(r'([A-Za-z0-9_-]{25,})','[redacted]',text)
+                      for m in list(re.finditer('anuncio/completar|adframe|adblock|segundos|setinterval|fetch\(',text,re.I))[:20]:print('SCRIPT EXCERPT',text[max(0,m.start()-100):m.start()+180].replace('\n',' ')[:260],flush=True)
+          finally:d.quit()
+          PYCODE
