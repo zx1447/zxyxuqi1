@@ -142,6 +142,31 @@ def wait_running(uuid, seconds=POWER_WAIT):
     return False
 
 
+def restore_server(uuid, seconds=120):
+    """挂起时调用 restore：实测会解除挂起并触发一次存储转移。
+    转移完成后 is_suspended=False 且 is_transferring=False，之后才能启动。
+    restore 不改套餐（实测 description 仍为 Minecraft Big plan）。"""
+    try:
+        code, body = req(f'{EXT}/restore', method='POST', body={'server': uuid}, retries=1)
+        log(f'  restore HTTP {code}: {errmsg(body)[:120]}')
+        if code != 200:
+            return False
+    except Exception as e:
+        log(f'  ❌ restore 请求结果未知: {type(e).__name__}')
+        return False
+    for i in range(max(1, seconds // 10)):
+        time.sleep(10)
+        d = get_details(uuid)
+        sus = d.get('is_suspended')
+        tr = d.get('is_transferring')
+        log(f'  restore 复查 {(i+1)*10}s: suspended={sus} transferring={tr}')
+        if sus is False and tr is False:
+            log('  ✅ restore 已解除挂起，存储转移完成')
+            return True
+    log('  ❌ restore 后仍挂起或仍在转移')
+    return False
+
+
 def ensure_running(uuid, listed_suspended):
     state, uptime, mem = get_state(uuid)
     status_summary(state, uptime, mem)
@@ -169,7 +194,10 @@ def ensure_running(uuid, listed_suspended):
         log('  ❌ 资源接口显示挂起但清单状态不一致；不盲目启动')
         return False
     if state == 'suspended':
-        log('  ⚠️ 面板确认挂起，按要求尝试一次 storage/start；不等于确认到期')
+        log('  ⚠️ 面板确认挂起；先调用 restore 解除挂起并触发存储转移')
+        if not restore_server(uuid):
+            log('  ❌ restore 未能解除挂起，无法启动')
+            return False
     # 面板已实抓的启动接口；不能续期也尝试启动。
     try:
         code, body = req(f'{EXT}/storage/start', method='POST', body={'server':uuid}, retries=1)
@@ -238,9 +266,10 @@ def inspect_server(server):
     log(f'-- [{uuid[:8]}] {name} | suspended={suspended} --')
     old_expiry = expiry_from(get_details(uuid)) or expiry_from(server)
     renew_ok, renew_state = renew_server(uuid, old_expiry)
-    # restore 可改变计划到期；未能确认其具体语义，不用它绕过续期门槛。
+    # restore 只用于解除挂起以便启动（ensure_running 内调用），不用它绕过续期门槛。
+    # 实测 restore 不改套餐描述（仍为 Minecraft Big plan），只解挂并触发存储转移。
     if suspended:
-        log('  ⚠️ 服务器处于挂起状态；不盲目调用可能修改计划的 restore')
+        log('  ⚠️ 服务器处于挂起状态；ensure_running 将尝试 restore 解除挂起')
     latest = get_details(uuid)
     if isinstance(latest.get('is_suspended'), bool):
         suspended = latest['is_suspended']
