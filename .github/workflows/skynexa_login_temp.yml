@@ -1,0 +1,71 @@
+name: Temporary SkyNexa authenticated inspection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: pip install -q selenium beautifulsoup4
+      - name: Install verified intermediates (no TLS bypass)
+        run: |
+          curl -fsSL https://letsencrypt.org/certs/gen-y/int-yr1.pem -o /tmp/yr1.pem
+          curl -fsSL https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem -o /tmp/yr-cross.pem
+          openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt -untrusted /tmp/yr-cross.pem /tmp/yr1.pem
+          command -v certutil || (sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools)
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N --empty-password -d "sql:$HOME/.pki/nssdb"
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n 'Lets Encrypt YR1 intermediate' -t ',,' -i /tmp/yr1.pem
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n 'Lets Encrypt YR cross certificate' -t ',,' -i /tmp/yr-cross.pem
+      - name: Inspect account without renewal
+        env:
+          SKYNEXA_USERNAME: ${{ secrets.SKYNEXA_USERNAME }}
+          SKYNEXA_PASSWORD: ${{ secrets.SKYNEXA_PASSWORD }}
+        run: |
+          xvfb-run -a python3 - <<'PYCODE'
+          import os,time,urllib.parse,re
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.support.ui import WebDriverWait
+          from bs4 import BeautifulSoup
+          opt=webdriver.ChromeOptions();opt.add_argument('--no-sandbox');opt.add_argument('--disable-dev-shm-usage');opt.add_argument('--no-proxy-server');opt.add_argument('--window-size=1366,900')
+          d=webdriver.Chrome(options=opt);d.set_page_load_timeout(40)
+          try:
+           d.get('https://skynexacloud.store/?login=1');time.sleep(5)
+           form=d.find_element(By.ID,'lform')
+           print('LOGIN FORM VISIBLE',form.is_displayed(),flush=True)
+           if not form.is_displayed():
+            buttons=[x for x in d.find_elements(By.TAG_NAME,'button') if x.is_displayed() and x.text.strip()=='Sign In']
+            if not buttons:raise SystemExit('No visible sign-in button')
+            buttons[0].click();time.sleep(1)
+           form.find_element(By.NAME,'login').send_keys(os.environ['SKYNEXA_USERNAME'])
+           form.find_element(By.NAME,'password').send_keys(os.environ['SKYNEXA_PASSWORD'])
+           buttons=form.find_elements(By.CSS_SELECTOR,'button:not([type="button"])')
+           print('LOGIN SUBMIT BUTTON COUNT',len(buttons),flush=True)
+           if not buttons:raise SystemExit(2)
+           buttons[0].click();time.sleep(8)
+           print('AFTER LOGIN HOST',urllib.parse.urlparse(d.current_url).hostname,'PATH',urllib.parse.urlparse(d.current_url).path,flush=True)
+           body=d.find_element(By.TAG_NAME,'body').text
+           body=re.sub(r'[\w.+-]+@[\w.-]+','[email]',body)
+           print('LOGIN FEEDBACK',body.replace('\n',' | ')[:2500],flush=True)
+           d.get('https://skynexacloud.store/client/dashboard/');time.sleep(6)
+           print('DASHBOARD HOST',urllib.parse.urlparse(d.current_url).hostname,'PATH',urllib.parse.urlparse(d.current_url).path,flush=True)
+           body=d.find_element(By.TAG_NAME,'body').text
+           body=re.sub(r'[\w.+-]+@[\w.-]+','[email]',body)
+           print('DASHBOARD TEXT',body.replace('\n',' | ')[:6000],flush=True)
+           soup=BeautifulSoup(d.page_source,'html.parser')
+           for f in soup.find_all('form'):
+            print('FORM',f.get('id'),f.get('method'),urllib.parse.urlparse(f.get('action') or '').path,[(x.name,x.get('name'),x.get('type')) for x in f.find_all(['input','button'])],flush=True)
+           for x in soup.find_all(['button','a']):
+            text=x.get_text(' ',strip=True)
+            if re.search('renew|server|plan|suspend|expire|service|dashboard|manage|resume',text,re.I):
+             u=urllib.parse.urlparse(x.get('href') or '');print('CONTROL',x.name,text[:100],u.path,flush=True)
+           for sc in soup.find_all('script'):
+            text=sc.string or ''
+            if re.search('renew|expir|suspend',text,re.I):
+             text=re.sub(r'[A-Za-z0-9_-]{32,}','[redacted]',text)
+             for m in list(re.finditer('renew|expir|suspend',text,re.I))[:20]:print('SCRIPT',text[max(0,m.start()-100):m.start()+180].replace('\n',' ')[:280],flush=True)
+          finally:d.quit()
+          PYCODE
