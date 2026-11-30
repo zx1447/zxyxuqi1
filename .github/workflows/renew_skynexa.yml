@@ -1,0 +1,56 @@
+name: SkyNexa free renewal
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 12 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: skynexa-renewal
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Select every fourth UTC day
+        id: cadence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          anchor=$(date -u -d '2026-11-30 00:00:00 UTC' +%s)
+          today=$(date -u -d "$(date -u +%F) 00:00:00 UTC" +%s)
+          days=$(( (today - anchor) / 86400 ))
+          if [ "$EVENT_NAME" = workflow_dispatch ] || [ $((days % 4)) -eq 0 ]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            echo 'Renewal day or manual run.'
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo 'Not a renewal day; no login or renewal.'
+          fi
+      - uses: actions/checkout@v4
+        if: steps.cadence.outputs.run == 'true'
+        with:
+          ref: skynexa
+          persist-credentials: false
+      - name: Install browser dependencies
+        if: steps.cadence.outputs.run == 'true'
+        run: |
+          python -m pip install -q selenium
+          command -v certutil || (sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools)
+      - name: Supply and verify missing certificate intermediates
+        if: steps.cadence.outputs.run == 'true'
+        run: |
+          curl --fail --silent --show-error --location https://letsencrypt.org/certs/gen-y/int-yr1.pem -o /tmp/yr1.pem
+          curl --fail --silent --show-error --location https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem -o /tmp/yr-cross.pem
+          openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt -untrusted /tmp/yr-cross.pem /tmp/yr1.pem
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N --empty-password -d "sql:$HOME/.pki/nssdb"
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n 'Lets Encrypt YR1 intermediate' -t ',,' -i /tmp/yr1.pem
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n 'Lets Encrypt YR cross certificate' -t ',,' -i /tmp/yr-cross.pem
+      - name: Renew free services and verify expiration
+        if: steps.cadence.outputs.run == 'true'
+        env:
+          SKYNEXA_USERNAME: ${{ secrets.SKYNEXA_USERNAME }}
+          SKYNEXA_PASSWORD: ${{ secrets.SKYNEXA_PASSWORD }}
+        run: xvfb-run -a python3 renew_skynexa.py
