@@ -2,7 +2,7 @@
 
 [freehaven.org](https://freehaven.org) 免费 Eaglercraft / Minecraft 服务器托管：看广告赚积分，积分换服务器运行时长。
 
-本分支跑 `freehaven_afk.py`；`main` 分支的 `renew_freehaven.yml` 每小时触发一次（当天第一轮跑满每日额度，之后的轮次碰到 daily_limit 直接绿灯退出）。
+本分支跑 `freehaven_afk.py`；`main` 分支的 `renew_freehaven.yml` 每 2 小时触发一次，job 开头再随机睡 0~76 分钟，两次领积分的间隔随机（至少 44 分钟，平均约 2 小时）。每轮只领 1 次（50 积分），跑满每日 12 次后碰到 daily_limit 直接绿灯退出。
 
 ## 运作方式（2026-11-30 实测验证）
 
