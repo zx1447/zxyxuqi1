@@ -1,9 +1,10 @@
 name: Freehaven AFK
 on:
   schedule:
-    # One run per hour: the first run of each day claims the full daily quota,
-    # later runs exit immediately on daily_limit, so hourly keeps it topped up.
-    - cron: '23 * * * *'
+    # 每 2 小时触发一次，job 开头再随机睡 0~76 分钟：
+    # 两次领积分的间隔随机，至少 44 分钟，平均约 2 小时，不固定在整点。
+    # 每天上限 12 次（600 积分），每轮只领 1 次（50 积分）；跑满后碰到 daily_limit 直接绿灯退出。
+    - cron: '23 */2 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +14,7 @@ concurrency:
 jobs:
   earn:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +22,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 随机延迟（44分钟~2小时间隔）
+        run: |
+          delay=$((RANDOM % 77))
+          echo "随机延迟 ${delay} 分钟后开始领积分"
+          sleep $((delay * 60))
       - name: Claim ad credits
         env:
           FREEHAVEN_IDENTIFIER: ${{ secrets.FREEHAVEN_IDENTIFIER }}
