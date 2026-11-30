@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from renew_nexcodea import expiry_from_text, time_extended, ad_is_visible, service_state
+from renew_nexcodea import expiry_from_text, time_extended, ad_tab_loaded, service_state
 
 class Tests(unittest.TestCase):
     def test_expiry(self):
@@ -9,14 +9,14 @@ class Tests(unittest.TestCase):
     def test_extension_checks(self):
         a=datetime(2026,11,30,4,7);b=datetime(2026,11,30,4,37)
         self.assertTrue(time_extended(a,b));self.assertFalse(time_extended(a,a));self.assertFalse(time_extended(None,b))
-    def test_blank_ad_is_rejected(self):
-        self.assertFalse(ad_is_visible({'ready':'complete','status':200,'visible_text_chars':0,'visible_media':0}))
+    def test_site_blank_ad_tab_is_allowed(self):
+        self.assertTrue(ad_tab_loaded({'ready':'complete','status':200,'visible_text_chars':0,'visible_media':0}))
     def test_visible_media_passes(self):
-        self.assertTrue(ad_is_visible({'ready':'complete','status':200,'visible_text_chars':0,'visible_media':1}))
+        self.assertTrue(ad_tab_loaded({'ready':'complete','status':200,'visible_text_chars':0,'visible_media':1}))
     def test_text_page_can_pass(self):
-        self.assertTrue(ad_is_visible({'ready':'complete','status':200,'visible_text_chars':50,'visible_media':0}))
+        self.assertTrue(ad_tab_loaded({'ready':'complete','status':200,'visible_text_chars':50,'visible_media':0}))
     def test_http_error_rejected(self):
-        self.assertFalse(ad_is_visible({'ready':'complete','status':403,'visible_text_chars':100,'visible_media':2}))
+        self.assertFalse(ad_tab_loaded({'ready':'complete','status':403,'visible_text_chars':100,'visible_media':2}))
     def test_server_state_matching(self):
         body='NICE\nOnline\nGratis\nGestionar →\nOTHER\nOffline\n'
         self.assertEqual(service_state(body,'NICE'),'online')
@@ -26,6 +26,6 @@ class Tests(unittest.TestCase):
         body='NICE\nUnknown\nOTHER\nOnline\n'
         self.assertIsNone(service_state(body,'NICE'))
     def test_incomplete_rejected(self):
-        self.assertFalse(ad_is_visible({'ready':'loading','status':200,'visible_text_chars':100,'visible_media':2}))
+        self.assertFalse(ad_tab_loaded({'ready':'loading','status':200,'visible_text_chars':100,'visible_media':2}))
 
 if __name__ == '__main__': unittest.main()

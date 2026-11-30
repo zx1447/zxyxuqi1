@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nexcodea: real-browser renewal with visible-ad and expiry verification.
+"""Nexcodea: real-browser renewal with real ad-tab and expiry verification.
 
 Never fabricates a completed view or bypasses an ad blocker. One bounded run,
 no self-dispatch. Stop on ambiguous state or any unverified action.
@@ -36,12 +36,9 @@ def time_extended(before, after):
     return before is not None and after is not None and after > before
 
 
-def ad_is_visible(info):
-    """HTTP success or a newly opened blank tab is not a visible advertisement."""
-    return (info.get('ready') == 'complete' and
-            200 <= int(info.get('status') or 0) < 400 and
-            (int(info.get('visible_text_chars') or 0) >= 30 or
-             int(info.get('visible_media') or 0) > 0))
+def ad_tab_loaded(info):
+    """Verify the real ad tab navigated, not that an actual ad was viewed."""
+    return info.get('ready') == 'complete' and 200 <= int(info.get('status') or 0) < 400
 
 
 def login(driver):
@@ -132,9 +129,11 @@ def view_one_ad(driver, identifier, name):
         raise RuntimeError(f'[{name}] 广告标签未正常打开')
     info = visible_ad_info(driver)
     log(f'[{name}] 广告页检查: HTTP={info.get("status")}, 可见文字={info.get("visible_text_chars")}, 可见媒体={info.get("visible_media")}')
-    if not ad_is_visible(info):
-        raise RuntimeError(f'[{name}] 广告页面空白或不可确认，停止，不点击完成')
-    # Keep the genuinely loaded ad tab open and foreground for the full countdown.
+    if not ad_tab_loaded(info):
+        raise RuntimeError(f'[{name}] 广告标签未成功加载，停止，不点击完成')
+    if not info.get('visible_text_chars') and not info.get('visible_media'):
+        log(f'⚠️ [{name}] 广告标签空白；按照用户要求继续，不声称广告内容已展示')
+    # Keep the actual ad tab open and foreground for the full site countdown.
     time.sleep(int(countdown) + 2)
     if popup not in driver.window_handles:
         raise RuntimeError(f'[{name}] 广告标签提前关闭')
