@@ -1,0 +1,38 @@
+name: Temporary Acore read only expiry route discovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acorehost
+      - name: Inspect likely read only plan endpoints
+        env:
+          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import renew_acorehost as a,urllib.parse,re
+          c,j=a.req('/api/client/servers',retries=1);sv=(j.get('servers') or {}).get('data') or []
+          for server in sv:
+              u=server.get('uuid');print('SERVER',str(u)[:8],'SUSPENDED',server.get('is_suspended'),flush=True)
+              state,up,mem=a.get_state(u);print('RESOURCE',state,'UPTIME_H',round(up/3600000,2),flush=True)
+              base=a.EXT
+              paths=['/status','/status?server='+u,'/status/'+u,'/plan','/plan?server='+u,'/plan/'+u,'/server','/server?server='+u,'/server/'+u,'/servers/'+u,'/server/'+u+'/plan','/plans/'+u,'/renewal','/renewal?server='+u,'/renewal/'+u,'/renewals','/renewals?server='+u,'/renew/status?server='+u,'/renewal/status?server='+u,'/time?server='+u,'/timer?server='+u,'/account','/me','/storage','/storage/status?server='+u,'/storage/'+u,'/user','/user/servers','/settings','/config','/metadata','/info','/info?server='+u,'/'+u]
+              for p in paths:
+                  try:
+                      code,d=a.req(base+p,retries=1)
+                      if code not in (404,405):
+                          def safe(x,depth=0):
+                              if depth>4:return '...'
+                              if isinstance(x,dict):return {k:safe(v,depth+1) for k,v in x.items() if not re.search('token|secret|api.key|password|cookie|email',k,re.I)}
+                              if isinstance(x,list):return [safe(v,depth+1) for v in x[:3]]
+                              if isinstance(x,str):return x[:120]
+                              return x
+                          print('ROUTE',p.replace(u,'<uuid>'),'HTTP',code,'DATA',str(safe(d))[:700],flush=True)
+                  except Exception as e:print('ROUTE ERROR',p.replace(u,'<uuid>'),type(e).__name__,flush=True)
+          PYCODE
