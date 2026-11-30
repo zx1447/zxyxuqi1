@@ -1,0 +1,59 @@
+name: Temporary SkyNexa panel inspection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: pip install -q selenium beautifulsoup4
+      - name: Inspect game server status without power actions
+        env:
+          SKYNEXA_USERNAME: ${{ secrets.SKYNEXA_USERNAME }}
+          SKYNEXA_PASSWORD: ${{ secrets.SKYNEXA_PASSWORD }}
+        run: |
+          xvfb-run -a python3 - <<'PYCODE'
+          import os,time,re,urllib.parse
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.support.ui import WebDriverWait
+          from bs4 import BeautifulSoup
+          opts=webdriver.ChromeOptions();opts.add_argument('--no-sandbox');opts.add_argument('--disable-dev-shm-usage');opts.add_argument('--no-proxy-server');opts.add_argument('--window-size=1366,900')
+          d=webdriver.Chrome(options=opts);d.set_page_load_timeout(40)
+          def check():
+           u=urllib.parse.urlparse(d.current_url)
+           if u.scheme!='https' or u.hostname!='panel.skynexacloud.store':raise RuntimeError('Unexpected origin')
+          def body():
+           s=d.find_element(By.TAG_NAME,'body').text
+           s=re.sub(r'[\w.+-]+@[\w.-]+','[email]',s)
+           return s.replace('\n',' | ')[:4000]
+          try:
+           d.get('https://panel.skynexacloud.store/auth/login');time.sleep(6);check()
+           print('PANEL LOGIN PATH',urllib.parse.urlparse(d.current_url).path,flush=True)
+           soup=BeautifulSoup(d.page_source,'html.parser')
+           for f in soup.find_all('form'):print('PANEL FORM',f.get('action'),[(x.name,x.get('name'),x.get('type'),x.get('placeholder')) for x in f.find_all(['input','button'])],flush=True)
+           print('PANEL LOGIN TEXT',body(),flush=True)
+           fields=d.find_elements(By.CSS_SELECTOR,'input')
+           passwords=[f for f in fields if f.get_attribute('type')=='password' and f.is_displayed()]
+           candidates=[f for f in fields if f.is_displayed() and f.get_attribute('type') in ('text','email')]
+           if len(passwords)!=1 or len(candidates)!=1:raise RuntimeError('Could not uniquely identify panel login fields')
+           candidates[0].send_keys(os.environ['SKYNEXA_USERNAME']);passwords[0].send_keys(os.environ['SKYNEXA_PASSWORD'])
+           buttons=[x for x in d.find_elements(By.CSS_SELECTOR,'button') if x.is_displayed() and re.search('login|log in|sign in',x.text,re.I)]
+           if len(buttons)!=1:raise RuntimeError('Could not identify login button')
+           buttons[0].click();time.sleep(10);check()
+           print('PANEL AFTER LOGIN PATH',urllib.parse.urlparse(d.current_url).path,flush=True)
+           print('PANEL AFTER LOGIN TEXT',body(),flush=True)
+           for e in d.find_elements(By.CSS_SELECTOR,'a,button'):
+            if e.is_displayed():
+             t=e.text.strip();u=urllib.parse.urlparse(e.get_attribute('href') or '')
+             if t and re.search('nodefree|start|stop|console|server',t,re.I):print('PANEL CONTROL',e.tag_name,t[:80],u.path,flush=True)
+           if not urllib.parse.urlparse(d.current_url).path.startswith('/auth'):
+            d.get('https://panel.skynexacloud.store/server/8f4fb654');time.sleep(8);check()
+            print('SERVER PATH',urllib.parse.urlparse(d.current_url).path,flush=True)
+            print('SERVER TEXT',body(),flush=True)
+            for e in d.find_elements(By.CSS_SELECTOR,'button'):
+             if e.is_displayed():print('SERVER BUTTON',e.text.strip()[:70], 'enabled',e.is_enabled(),flush=True)
+          finally:d.quit()
+          PYCODE
