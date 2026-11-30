@@ -1,0 +1,36 @@
+name: NexCodea Renew
+
+# 每六小时检查；实际浏览器打开广告、仅在广告内容可见且到期确实延长时认定续期。
+# 不伪造广告检测，不自派发；单次任务上限 15 分钟。
+on:
+  schedule:
+    - cron: '29 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexcodea-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nexcodea
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install --quiet selenium==4.54.0
+      - name: Unit tests
+        run: python -m unittest -v test_renew_nexcodea
+      - name: Real browser renewal
+        env:
+          NEXCODEA_USERNAME: ${{ secrets.NEXCODEA_USERNAME }}
+          NEXCODEA_PASSWORD: ${{ secrets.NEXCODEA_PASSWORD }}
+        run: xvfb-run -a --server-args="-screen 0 1366x900x24" python renew_nexcodea.py
