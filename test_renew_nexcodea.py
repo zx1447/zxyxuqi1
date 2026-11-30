@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from renew_nexcodea import expiry_from_text, time_extended, ad_tab_loaded, service_state, cooldown_delay
+from renew_nexcodea import expiry_from_text, time_extended, ad_tab_loaded, service_state, cooldown_delay, has_safe_buffer
 
 class Tests(unittest.TestCase):
     def test_expiry(self):
@@ -28,7 +28,9 @@ class Tests(unittest.TestCase):
     def test_server_cooldown_is_respected(self):
         self.assertEqual(cooldown_delay(0,10),0)
         self.assertEqual(cooldown_delay(9,20),10)
-        with self.assertRaises(RuntimeError): cooldown_delay(9,8)
+        self.assertIsNone(cooldown_delay(9,8))
+        self.assertTrue(has_safe_buffer(12*3600))
+        self.assertFalse(has_safe_buffer(12*3600-1))
     def test_incomplete_rejected(self):
         self.assertFalse(ad_tab_loaded({'ready':'loading','status':200,'visible_text_chars':100,'visible_media':2}))
 

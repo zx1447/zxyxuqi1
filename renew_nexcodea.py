@@ -37,13 +37,16 @@ def time_extended(before, after):
 
 
 def cooldown_delay(seconds, budget_remaining):
-    """Respect the server's actual cooldown, without exceeding the run budget."""
+    """Return a bounded wait; None means the run budget ends first."""
     if seconds <= 0:
         return 0
     delay = seconds + 1
-    if delay > budget_remaining:
-        raise RuntimeError('冷却时间超过本轮剩余预算')
-    return delay
+    return delay if delay <= budget_remaining else None
+
+
+def has_safe_buffer(seconds):
+    """Two normal 6-hour schedule intervals, not a guarantee of punctual cron."""
+    return seconds >= 12 * 3600
 
 
 def ad_tab_loaded(info):
@@ -211,31 +214,52 @@ def main():
         if not cards:
             raise RuntimeError('没有免费服务器')
         log(f'免费服务器数量: {len(cards)}')
-        for identifier, name, _, _ in cards:
-            log(f'检查 [{name}]')
-            try:
-                while time.monotonic() < deadline:
-                    find = [x for x in read_cards(driver) if x[0] == identifier]
-                    if len(find) != 1:
+        # Round-robin across servers so the first server cannot consume the
+        # entire time budget while leaving later servers unchecked.
+        pending = {item[0]: item[1] for item in cards}
+        latest = {item[0]: item[2] for item in cards}
+        while pending and time.monotonic() < deadline:
+            did_work = False
+            delays = []
+            for identifier, name in list(pending.items()):
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    found = [x for x in read_cards(driver) if x[0] == identifier]
+                    if len(found) != 1:
                         raise RuntimeError('服务器卡片不唯一')
-                    _, _, remaining, expiry = find[0]
+                    _, _, remaining, expiry = found[0]
+                    latest[identifier] = remaining
                     log(f'[{name}] 剩余 {remaining // 60} 分钟，到期 {expiry}（面板时区）')
                     if remaining >= TARGET_SECONDS:
-                        log(f'[{name}] 已接近站点 24 小时上限')
-                        break
+                        log(f'✅ [{name}] 已接近站点 24 小时上限')
+                        del pending[identifier]
+                        continue
                     card = find_card(driver, identifier)
                     cooldown = int(card.get_attribute('data-cooldown') or '0')
-                    delay = cooldown_delay(cooldown, deadline - time.monotonic())
-                    if delay:
-                        log(f'⏳ [{name}] 站点冷却 {cooldown}s，等待后重新检查')
-                        time.sleep(delay)
+                    if cooldown > 0:
+                        log(f'⏳ [{name}] 站点冷却 {cooldown}s')
+                        delays.append(cooldown)
                         continue
-                    view_one_ad(driver, identifier, name)
-                else:
-                    log(f'❌ [{name}] 本轮时间预算耗尽，未达到目标储备')
+                    latest[identifier] = view_one_ad(driver, identifier, name)
+                    did_work = True
+                except Exception as e:
+                    log(f'❌ [{name}] 处理未完成: {type(e).__name__}: {str(e)[:180]}')
                     failed = True
-            except Exception as e:
-                log(f'❌ [{name}] 处理未完成: {type(e).__name__}: {str(e)[:180]}')
+                    del pending[identifier]
+            if pending and not did_work:
+                if not delays:
+                    break
+                delay = cooldown_delay(min(delays), deadline - time.monotonic())
+                if delay is None:
+                    break
+                time.sleep(delay)
+        for identifier, name in pending.items():
+            seconds = latest.get(identifier, 0)
+            if has_safe_buffer(seconds):
+                log(f'⚠️ [{name}] 本轮预算结束，未满目标；已核实剩余约 {seconds // 60} 分钟（定时可能延迟）')
+            else:
+                log(f'❌ [{name}] 本轮预算结束且剩余少于 12 小时，需关注')
                 failed = True
         if not check_services(driver, names):
             failed = True
