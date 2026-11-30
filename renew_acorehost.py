@@ -12,10 +12,8 @@ import urllib.request
 import urllib.error
 
 BASE = os.environ.get("ACORE_BASE", "https://dash.acorehosting.com").rstrip("/")
-# 使用 Actions Secret；保留现有 API key 回退以兼容原配置。
-KEY = os.environ.get(
-    "ACORE_API_KEY",
-    "c7sp_xLaU1QmpQq5IX1apkfOZ2PVW8IXwgHsUgYqLm6LwA9F").strip().strip("'\"").strip()
+# 只用 Actions Secret ACORE_API_KEY；不再硬编码 key（旧的已失效且公开暴露）。
+KEY = os.environ.get("ACORE_API_KEY", "").strip().strip("'\"").strip()
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0")
