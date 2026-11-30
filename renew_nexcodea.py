@@ -36,6 +36,16 @@ def time_extended(before, after):
     return before is not None and after is not None and after > before
 
 
+def cooldown_delay(seconds, budget_remaining):
+    """Respect the server's actual cooldown, without exceeding the run budget."""
+    if seconds <= 0:
+        return 0
+    delay = seconds + 1
+    if delay > budget_remaining:
+        raise RuntimeError('冷却时间超过本轮剩余预算')
+    return delay
+
+
 def ad_tab_loaded(info):
     """Verify the real ad tab navigated, not that an actual ad was viewed."""
     return info.get('ready') == 'complete' and 200 <= int(info.get('status') or 0) < 400
@@ -213,6 +223,13 @@ def main():
                     if remaining >= TARGET_SECONDS:
                         log(f'[{name}] 已接近站点 24 小时上限')
                         break
+                    card = find_card(driver, identifier)
+                    cooldown = int(card.get_attribute('data-cooldown') or '0')
+                    delay = cooldown_delay(cooldown, deadline - time.monotonic())
+                    if delay:
+                        log(f'⏳ [{name}] 站点冷却 {cooldown}s，等待后重新检查')
+                        time.sleep(delay)
+                        continue
                     view_one_ad(driver, identifier, name)
                 else:
                     log(f'❌ [{name}] 本轮时间预算耗尽，未达到目标储备')
