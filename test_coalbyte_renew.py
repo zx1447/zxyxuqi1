@@ -18,12 +18,12 @@ def data(hours=None, minutes=None, sid=BOT, status='active'):
 class GateTests(unittest.TestCase):
  def test_due_bot(self):
   a,b=data(hours=5);self.assertEqual(m.can_write(BOT,a,EMAIL,NOW,b),'READY')
- def test_bot_over_48h_too_early(self):
-  a,b=data(hours=49);self.assertEqual(m.can_write(BOT,a,EMAIL,NOW,b),'TOO_EARLY')
- def test_mc_due_below_60min(self):
-  a,b=data(minutes=50,sid=MC);self.assertEqual(m.can_write(MC,a,EMAIL,NOW,b),'READY')
- def test_mc_over_60min_too_early(self):
-  a,b=data(minutes=90,sid=MC);self.assertEqual(m.can_write(MC,a,EMAIL,NOW,b),'TOO_EARLY')
+ def test_bot_over_threshold_too_early(self):
+  a,b=data(hours=80);self.assertEqual(m.can_write(BOT,a,EMAIL,NOW,b),'TOO_EARLY')
+ def test_mc_due_below_threshold(self):
+  a,b=data(minutes=2000,sid=MC);self.assertEqual(m.can_write(MC,a,EMAIL,NOW,b),'READY')
+ def test_mc_over_threshold_too_early(self):
+  a,b=data(minutes=4400,sid=MC);self.assertEqual(m.can_write(MC,a,EMAIL,NOW,b),'TOO_EARLY')
  def test_suspended_is_recoverable(self):
   a,b=data(hours=1,status='suspended');self.assertEqual(m.can_write(BOT,a,EMAIL,NOW,b),'SUSPENDED_RECOVERABLE')
  def test_mc_suspended_ignores_public(self):
@@ -40,8 +40,8 @@ class RenewTests(unittest.TestCase):
   a,b=data(hours=5);new=NOW+timedelta(days=5)
   a2=dict(a,expires_at=new.isoformat());b2=dict(b,expiresAt=new.isoformat())
   with patch.object(m,'read_row',side_effect=[a,a2]),patch.object(m,'public_renewal',side_effect=[b,b2]),patch.object(m,'patch_row',return_value=new):self.assertTrue(m.renew_one(SB,'key',BOT,EMAIL,NOW))
- def test_mc_verified_short_plan(self):
-  a,b=data(minutes=50,sid=MC);new=NOW+timedelta(minutes=90)
+ def test_mc_verified_long_grant(self):
+  a,b=data(minutes=2000,sid=MC);new=NOW+timedelta(minutes=10080)
   a2=dict(a,expires_at=new.isoformat());b2=dict(b,expiresAt=new.isoformat())
   with patch.object(m,'read_row',side_effect=[a,a2]),patch.object(m,'public_renewal',side_effect=[b,b2]),patch.object(m,'patch_row',return_value=new):self.assertTrue(m.renew_one(SB,'key',MC,EMAIL,NOW))
  def test_expiry_unchanged_never_success(self):
@@ -61,7 +61,7 @@ class RenewTests(unittest.TestCase):
   with patch.object(m,'read_row',return_value=a),patch.object(m,'public_renewal',return_value=b),patch.object(m,'patch_row',side_effect=TimeoutError) as f:
    self.assertFalse(m.renew_one(SB,'key',BOT,EMAIL,NOW));f.assert_called_once()
  def test_too_early_does_not_patch(self):
-  a,b=data(hours=49)
+  a,b=data(hours=80)
   with patch.object(m,'read_row',return_value=a),patch.object(m,'public_renewal',return_value=b),patch.object(m,'patch_row') as f:
    self.assertTrue(m.renew_one(SB,'key',BOT,EMAIL,NOW));f.assert_not_called()
  def test_suspended_dispatches_recovery(self):
