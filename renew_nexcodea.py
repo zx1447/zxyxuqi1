@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Nexcodea: real-browser renewal with visible-ad and expiry verification.
+
+Never fabricates a completed view or bypasses an ad blocker. One bounded run,
+no self-dispatch. Stop on ambiguous state or any unverified action.
+"""
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from urllib.parse import urlparse
+
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+BASE = 'https://clientes.nexcodea.com'
+# The site permits a maximum of 24 hours. Reserve as much as possible while
+# leaving the advertised 30-minute grant available without overfilling.
+TARGET_SECONDS = 23 * 3600 + 30 * 60
+RUN_BUDGET_SECONDS = 10 * 60
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def expiry_from_text(text):
+    match = re.search(r'Vence:\s*(\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2})', text)
+    return datetime.strptime(match.group(1), '%d/%m/%Y %H:%M') if match else None
+
+
+def time_extended(before, after):
+    return before is not None and after is not None and after > before
+
+
+def ad_is_visible(info):
+    """HTTP success or a newly opened blank tab is not a visible advertisement."""
+    return (info.get('ready') == 'complete' and
+            200 <= int(info.get('status') or 0) < 400 and
+            (int(info.get('visible_text_chars') or 0) >= 30 or
+             int(info.get('visible_media') or 0) > 0))
+
+
+def login(driver):
+    username = os.environ.get('NEXCODEA_USERNAME', '').strip()
+    password = os.environ.get('NEXCODEA_PASSWORD', '')
+    if not username or not password:
+        raise RuntimeError('缺少账号 Secrets')
+    driver.get(BASE + '/login')
+    driver.find_element(By.NAME, 'email').send_keys(username)
+    driver.find_element(By.NAME, 'password').send_keys(password)
+    iframe = WebDriverWait(driver, 20).until(
+        lambda d: d.find_element(By.CSS_SELECTOR, 'iframe[src*="recaptcha/api2/anchor"]'))
+    driver.switch_to.frame(iframe)
+    WebDriverWait(driver, 20).until(EC.element_to_be_clickable((By.ID, 'recaptcha-anchor'))).click()
+    driver.switch_to.default_content()
+    WebDriverWait(driver, 20).until(lambda d: bool(d.execute_script(
+        "return document.querySelector('[name=g-recaptcha-response]')?.value || ''")))
+    driver.find_element(By.CSS_SELECTOR, 'form button[type=submit]').click()
+    WebDriverWait(driver, 30).until(lambda d: urlparse(d.current_url).path != '/login')
+    if urlparse(driver.current_url).hostname != 'clientes.nexcodea.com':
+        raise RuntimeError('登录后的域名不符合预期')
+    log('✅ 浏览器登录成功')
+
+
+def card_info(card):
+    text = card.text
+    identifier = card.get_attribute('data-free-server')
+    remaining = int(card.get_attribute('data-remaining') or '0')
+    name = text.splitlines()[0] if text.splitlines() else '?'
+    expiry = expiry_from_text(text)
+    if not identifier or not expiry:
+        raise RuntimeError('服务器卡片缺少 ID 或可识别到期时间')
+    return identifier, name, remaining, expiry
+
+
+def read_cards(driver):
+    driver.get(BASE + '/tiempo-gratis')
+    elements = WebDriverWait(driver, 25).until(lambda d: d.find_elements(By.CSS_SELECTOR, '[data-free-server]'))
+    return [card_info(c) for c in elements]
+
+
+def find_card(driver, identifier):
+    for card in driver.find_elements(By.CSS_SELECTOR, '[data-free-server]'):
+        if card.get_attribute('data-free-server') == identifier:
+            return card
+    raise RuntimeError('复查时找不到对应服务器')
+
+
+def visible_ad_info(driver):
+    return driver.execute_script('''
+      const good = e => { const s = getComputedStyle(e), r = e.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0 &&
+               r.width >= 30 && r.height >= 30; };
+      const media = [...document.querySelectorAll('img,video,canvas,iframe,svg,embed,object')].filter(good);
+      const body = document.body;
+      return {ready: document.readyState,
+              status: performance.getEntriesByType('navigation')[0]?.responseStatus || 0,
+              visible_text_chars: body && good(body) ? (body.innerText || '').trim().length : 0,
+              visible_media: media.length};
+    ''')
+
+
+def view_one_ad(driver, identifier, name):
+    card = find_card(driver, identifier)
+    _, _, before_seconds, before_expiry = card_info(card)
+    button = card.find_element(By.CSS_SELECTOR, '[data-ad-start]')
+    cooldown = int(card.get_attribute('data-cooldown') or '0')
+    if cooldown > 0 or not button.is_enabled():
+        raise RuntimeError(f'[{name}] 广告暂不可用，冷却 {cooldown}s')
+    button.click()
+    link = WebDriverWait(driver, 25).until(lambda d: (
+        lambda e: e if e.get_attribute('href') and
+        urlparse(e.get_attribute('href')).scheme in ('https', 'http') and
+        urlparse(e.get_attribute('href')).hostname != 'clientes.nexcodea.com' else False
+    )(d.find_element(By.ID, 'nc-free-open')))
+    countdown = driver.find_element(By.ID, 'nc-free-count').text.strip()
+    if not countdown.isdigit() or not 1 <= int(countdown) <= 120:
+        raise RuntimeError(f'[{name}] 广告倒计时无效')
+    original = driver.current_window_handle
+    old_handles = set(driver.window_handles)
+    link.click()
+    WebDriverWait(driver, 20).until(lambda d: len(set(d.window_handles) - old_handles) > 0)
+    popup = next(iter(set(driver.window_handles) - old_handles))
+    driver.switch_to.window(popup)
+    time.sleep(8)
+    u = urlparse(driver.current_url)
+    if u.scheme not in ('http', 'https') or u.hostname == 'clientes.nexcodea.com':
+        raise RuntimeError(f'[{name}] 广告标签未正常打开')
+    info = visible_ad_info(driver)
+    log(f'[{name}] 广告页检查: HTTP={info.get("status")}, 可见文字={info.get("visible_text_chars")}, 可见媒体={info.get("visible_media")}')
+    if not ad_is_visible(info):
+        raise RuntimeError(f'[{name}] 广告页面空白或不可确认，停止，不点击完成')
+    # Keep the genuinely loaded ad tab open and foreground for the full countdown.
+    time.sleep(int(countdown) + 2)
+    if popup not in driver.window_handles:
+        raise RuntimeError(f'[{name}] 广告标签提前关闭')
+    driver.switch_to.window(original)
+    WebDriverWait(driver, 60).until(lambda d: d.find_element(By.ID, 'nc-free-continue').is_enabled())
+    driver.find_element(By.ID, 'nc-free-continue').click()
+    # Do not repeat this click if the result is ambiguous: it may have been accepted.
+    WebDriverWait(driver, 25).until(lambda d: d.find_element(By.ID, 'nc-free-step-done').is_displayed())
+    log(f'[{name}] 站点提示: ' + driver.find_element(By.ID, 'nc-free-done-text').text[:150])
+    if popup in driver.window_handles:
+        driver.switch_to.window(popup)
+        driver.close()
+        driver.switch_to.window(original)
+    cards = read_cards(driver)
+    found = [item for item in cards if item[0] == identifier]
+    if len(found) != 1:
+        raise RuntimeError(f'[{name}] 续后卡片无法唯一确认')
+    _, _, after_seconds, after_expiry = found[0]
+    if not time_extended(before_expiry, after_expiry):
+        raise RuntimeError(f'[{name}] 未能确认到期时间延长，不重试完成请求')
+    log(f'✅ [{name}] 到期推进: {before_expiry} → {after_expiry}；剩余 {after_seconds // 60} 分钟')
+    return after_seconds
+
+
+def check_services(driver, names):
+    """Read portal status; do not fabricate a running or power-start result."""
+    driver.get(BASE + '/servers')
+    WebDriverWait(driver, 20).until(lambda d: d.find_elements(By.TAG_NAME, 'body'))
+    body = driver.find_element(By.TAG_NAME, 'body').text
+    all_ok = True
+    for name in names:
+        pos = body.find(name)
+        excerpt = body[pos:pos+250] if pos >= 0 else ''
+        if re.search(r'\bOnline\b', excerpt, re.I):
+            log(f'🖥 [{name}] 客户端列表显示 Online；未独立验证进程运行')
+        else:
+            log(f'❌ [{name}] 列表未确认 Online；尚未验证安全启动接口，请人工检查')
+            all_ok = False
+    return all_ok
+
+
+def main():
+    opt = webdriver.ChromeOptions()
+    for arg in ('--no-sandbox', '--disable-dev-shm-usage', '--no-proxy-server', '--window-size=1366,900'):
+        opt.add_argument(arg)
+    driver = webdriver.Chrome(options=opt)
+    driver.set_page_load_timeout(45)
+    deadline = time.monotonic() + RUN_BUDGET_SECONDS
+    failed = False
+    names = []
+    try:
+        login(driver)
+        cards = read_cards(driver)
+        names = [x[1] for x in cards]
+        if not cards:
+            raise RuntimeError('没有免费服务器')
+        log(f'免费服务器数量: {len(cards)}')
+        for identifier, name, _, _ in cards:
+            log(f'检查 [{name}]')
+            try:
+                while time.monotonic() < deadline:
+                    find = [x for x in read_cards(driver) if x[0] == identifier]
+                    if len(find) != 1:
+                        raise RuntimeError('服务器卡片不唯一')
+                    _, _, remaining, expiry = find[0]
+                    log(f'[{name}] 剩余 {remaining // 60} 分钟，到期 {expiry}（面板时区）')
+                    if remaining >= TARGET_SECONDS:
+                        log(f'[{name}] 已接近站点 24 小时上限')
+                        break
+                    view_one_ad(driver, identifier, name)
+                else:
+                    log(f'❌ [{name}] 本轮时间预算耗尽，未达到目标储备')
+                    failed = True
+            except Exception as e:
+                log(f'❌ [{name}] 处理未完成: {type(e).__name__}: {str(e)[:180]}')
+                failed = True
+        if not check_services(driver, names):
+            failed = True
+        return 2 if failed else 0
+    except Exception as e:
+        log(f'❌ 登录或检查失败: {type(e).__name__}: {str(e)[:150]}')
+        return 2
+    finally:
+        driver.quit()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
