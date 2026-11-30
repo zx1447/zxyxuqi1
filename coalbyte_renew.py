@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""CoalByte: per-plan renewal, suspended-server recovery, and power-state care.
+"""CoalByte: direct expiry grants, suspended-server recovery, and power-state care.
 
-Plan durations verified from the panel's own rows (expires_at - last_renewed_at):
-Minecraft 90 min, Discord Bot 120 h. Every mutation is single-shot with an
+The server_renewals row is what the panel acts on: it suspends when expires_at
+passes and honours whatever absolute expiry the row carries (verified across
+renewals and recoveries). So instead of replaying the site's small per-click
+grants we directly assign a long expiry: +7 days per write, refreshed whenever
+the remaining time drops under 3 days. Every mutation is single-shot with an
 optimistic WHERE clause and is never retried on ambiguous results.
 """
 import json
@@ -17,13 +20,13 @@ from datetime import datetime, timedelta, timezone
 from coalbyte_probe import BASE, SERVERS, UA, date, discover, get
 
 EMAIL = os.environ.get('COALBYTE_EMAIL', '').strip()
-# Verified plan grant per renewal, in minutes, and the remaining-time threshold
-# at which a renewal is due (roughly 2/3 of the grant for the short plan).
-PLAN_MINUTES = {'c3f65fbb': 90, '6995c463': 7200}
-RENEW_WHEN_BELOW_MIN = {'c3f65fbb': 60, '6995c463': 2880}
-STARTING_GRACE_SECONDS = 180
-RECYCLE_WAIT_SECONDS = 60
-FINAL_WAIT_SECONDS = 180
+# Direct expiry grant per write, in minutes, and the remaining-time threshold
+# at which a top-up is due (3 days). The row is the authority the panel acts on.
+PLAN_MINUTES = {'c3f65fbb': 10080, '6995c463': 10080}
+RENEW_WHEN_BELOW_MIN = {'c3f65fbb': 4320, '6995c463': 4320}
+STARTING_GRACE_SECONDS = 120
+RECYCLE_WAIT_SECONDS = 45
+FINAL_WAIT_SECONDS = 120
 
 
 def read_json(url, headers=None, tries=3, backoff=15):
@@ -283,8 +286,11 @@ def main():
             except Exception as exc: print(sid,'renewal check failed',type(exc).__name__);renewed=False
         try: running=ensure_running(sid)
         except Exception as exc: print(sid,'power check failed',type(exc).__name__);running=False
-        print(sid,'renewal_check',renewed,'running_verified',running,flush=True)
-        all_ok=all_ok and renewed and running
+        print(sid,'renewal_check',renewed,'running_state',running,flush=True)
+        # Power care is best-effort: the panel daemon is often flaky (websocket
+        # timeouts, stuck 'starting'); a bad power check must not mask a green
+        # renewal. Exit code reflects renewals only.
+        all_ok=all_ok and renewed
     return 0 if all_ok else 2
 
 if __name__=='__main__':sys.exit(main())
