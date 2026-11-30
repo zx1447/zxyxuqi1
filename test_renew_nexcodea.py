@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from renew_nexcodea import expiry_from_text, time_extended, ad_is_visible
+from renew_nexcodea import expiry_from_text, time_extended, ad_is_visible, service_state
 
 class Tests(unittest.TestCase):
     def test_expiry(self):
@@ -17,6 +17,14 @@ class Tests(unittest.TestCase):
         self.assertTrue(ad_is_visible({'ready':'complete','status':200,'visible_text_chars':50,'visible_media':0}))
     def test_http_error_rejected(self):
         self.assertFalse(ad_is_visible({'ready':'complete','status':403,'visible_text_chars':100,'visible_media':2}))
+    def test_server_state_matching(self):
+        body='NICE\nOnline\nGratis\nGestionar →\nOTHER\nOffline\n'
+        self.assertEqual(service_state(body,'NICE'),'online')
+        self.assertEqual(service_state(body,'OTHER'),'offline')
+        self.assertIsNone(service_state(body,'MISSING'))
+    def test_server_state_does_not_borrow_other_server(self):
+        body='NICE\nUnknown\nOTHER\nOnline\n'
+        self.assertIsNone(service_state(body,'NICE'))
     def test_incomplete_rejected(self):
         self.assertFalse(ad_is_visible({'ready':'loading','status':200,'visible_text_chars':100,'visible_media':2}))
 

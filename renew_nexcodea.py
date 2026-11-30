@@ -159,19 +159,29 @@ def view_one_ad(driver, identifier, name):
     return after_seconds
 
 
+def service_state(body, name):
+    # Match the server's own name line and immediately following status line.
+    # Searching a long substring could accidentally associate a different server's state.
+    pattern = r'^' + re.escape(name) + r'\s*\n\s*(Online|Offline|Suspendido|Pendiente|Iniciando|Stopping|Starting)\s*$'
+    m = re.search(pattern, body, re.I | re.M)
+    return m.group(1).lower() if m else None
+
+
 def check_services(driver, names):
     """Read portal status; do not fabricate a running or power-start result."""
     driver.get(BASE + '/servers')
-    WebDriverWait(driver, 20).until(lambda d: d.find_elements(By.TAG_NAME, 'body'))
+    try:
+        WebDriverWait(driver, 20).until(lambda d: all(service_state(d.find_element(By.TAG_NAME, 'body').text, n) for n in names))
+    except Exception:
+        pass
     body = driver.find_element(By.TAG_NAME, 'body').text
     all_ok = True
     for name in names:
-        pos = body.find(name)
-        excerpt = body[pos:pos+250] if pos >= 0 else ''
-        if re.search(r'\bOnline\b', excerpt, re.I):
+        state = service_state(body, name)
+        if state == 'online':
             log(f'🖥 [{name}] 客户端列表显示 Online；未独立验证进程运行')
         else:
-            log(f'❌ [{name}] 列表未确认 Online；尚未验证安全启动接口，请人工检查')
+            log(f'❌ [{name}] 列表状态={state or "未知"}；尚未验证安全启动接口，请人工检查')
             all_ok = False
     return all_ok
 
