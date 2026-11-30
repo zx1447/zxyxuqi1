@@ -1,0 +1,28 @@
+name: Freehaven AFK
+on:
+  schedule:
+    # One run per hour: the first run of each day claims the full daily quota,
+    # later runs exit immediately on daily_limit, so hourly keeps it topped up.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: freehaven-afk
+  cancel-in-progress: false
+jobs:
+  earn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freehaven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Claim ad credits
+        env:
+          FREEHAVEN_IDENTIFIER: ${{ secrets.FREEHAVEN_IDENTIFIER }}
+          FREEHAVEN_PASSWORD: ${{ secrets.FREEHAVEN_PASSWORD }}
+        run: python3 freehaven_afk.py
