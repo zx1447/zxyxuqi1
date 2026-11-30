@@ -1,0 +1,50 @@
+name: Temporary read only Acore extension analysis
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acorehost
+      - name: Inspect dashboard assets and expiry fields
+        env:
+          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import renew_acorehost as a,json,re,urllib.request,urllib.parse
+          def interesting(obj,path='',depth=0):
+              if depth>6:return
+              if isinstance(obj,dict):
+                  for k,v in obj.items():
+                      p=path+'.'+k
+                      if re.search(r'expir|renew|remain|plan|countdown',k,re.I):
+                          print('FIELD',p,'VALUE',str(v)[:350] if isinstance(v,(str,int,float,bool,type(None))) else type(v).__name__,flush=True)
+                      interesting(v,p,depth+1)
+              elif isinstance(obj,list):
+                  for n,v in enumerate(obj[:8]):interesting(v,path+f'[{n}]',depth+1)
+          for path in ['/api/client/servers','/api/client/extensions','/api/client/extensions/dev.sqidgeon.serverplans','/api/client/extensions/dev.sqidgeon.serverplans/plans','/api/client/extensions/dev.sqidgeon.serverplans/servers','/api/client/extensions/dev.sqidgeon.serverplans/config','/api/client/extensions/dev.sqidgeon.serverplans/renew']:
+              try:
+                  c,d=a.req(path,retries=1);print('GET ROUTE',path,'HTTP',c,'TOP KEYS',list(d.keys())[:20] if isinstance(d,dict) else type(d).__name__,flush=True)
+                  if c==200:interesting(d,path)
+                  if path=='/api/client/servers' and c==200:
+                      for x in (d.get('servers') or {}).get('data') or []:
+                          u=x.get('uuid');c2,d2=a.req('/api/client/servers/'+str(u),retries=1);print('DETAIL',str(u)[:8],c2,'KEYS',list((d2.get('server') or {}).keys()) if isinstance(d2,dict) else [],flush=True);interesting(d2,'detail')
+              except Exception as e:print('GET ERROR',path,type(e).__name__,flush=True)
+          try:
+              req=urllib.request.Request(a.BASE+'/',headers={'User-Agent':a.UA});r=urllib.request.urlopen(req,timeout=20);html=r.read().decode(errors='replace');scripts=re.findall(r'<script[^>]+src=["\x27]([^"\x27]+)',html);print('INDEX',r.status,'SCRIPTS',len(scripts),flush=True)
+              for src in scripts[:12]:
+                  url=urllib.parse.urljoin(a.BASE,src)
+                  if urllib.parse.urlparse(url).netloc!=urllib.parse.urlparse(a.BASE).netloc:continue
+                  try:
+                      data=urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':a.UA}),timeout=35).read().decode(errors='replace');print('ASSET',urllib.parse.urlparse(url).path,'bytes',len(data),'serverplans_count',data.count('serverplans'),flush=True)
+                      for m in list(re.finditer('serverplans|sqidgeon|storage/start|renewal|time remaining|expires_at',data,re.I))[:35]:
+                          frag=data[max(0,m.start()-120):min(len(data),m.end()+180)]
+                          print('MATCH',frag.replace('\n',' ')[:300],flush=True)
+                  except Exception as e:print('ASSET ERROR',type(e).__name__,flush=True)
+          except Exception as e:print('INDEX ERROR',type(e).__name__,flush=True)
+          PYCODE
