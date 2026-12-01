@@ -1,0 +1,42 @@
+name: NSHST temporary precise read
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NSHST_API_KEY: ${{ secrets.NSHST_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import urllib.request,urllib.error,os,json,re,html
+          b='https://dash.nshst.com';key=os.environ['NSHST_API_KEY']
+          for p in ['/api/client?per_page=100&page=1','/api/client/servers/ff0fdfe7','/api/client/servers/ff0fdfe7/resources']:
+           req=urllib.request.Request(b+p,headers={'Authorization':'Bearer '+key,'Accept':'application/json','User-Agent':'NSHST-status-check/1.0'})
+           try:
+            r=urllib.request.urlopen(req,timeout=20);status=r.status;body=r.read().decode();headers=r.headers
+           except urllib.error.HTTPError as e:status=e.code;body=e.read().decode(errors='replace');headers=e.headers
+           print('PATH',p.split('?')[0],'STATUS',status,'CONTENT',headers.get('Content-Type','').split(';')[0],'CF MITIGATED',headers.get('cf-mitigated',''),flush=True)
+           try:
+            j=json.loads(body)
+            def safe(x,depth=0):
+             if depth>4:return '...'
+             if isinstance(x,dict):
+              out={}
+              for k,v in x.items():
+               if k in ('identifier','name','status','current_state','is_suspended','expires_at','expiration','expiry','expires','message','code','detail','title') and isinstance(v,(str,int,float,bool,type(None))):out[k]=v
+               elif k in ('object','data','attributes','meta','errors','relationships'):out[k]=safe(v,depth+1)
+               elif k in ('attributes',):out[k]=safe(v,depth+1)
+              return out
+             if isinstance(x,list):return [safe(v,depth+1) for v in x[:5]]
+             return type(x).__name__
+            print('JSON',safe(j),flush=True)
+            if p.startswith('/api/client?'):
+             for row in j.get('data',[]):
+              a=row.get('attributes') or {};print('ATTRIBUTE KEYS',list(a.keys()),flush=True)
+           except Exception:
+            title=re.search(r'<title[^>]*>(.*?)</title>',body,re.I|re.S);print('HTML title',html.unescape(re.sub('<[^>]*>','',title.group(1))).strip()[:120] if title else 'none',flush=True)
+          PYCODE
