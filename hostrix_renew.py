@@ -127,7 +127,7 @@ class Client:
         raise RuntimeError('Start not confirmed running (last state ' + status + ')')
 
 
-def process(client, sid, dry):
+def renew(client, sid, dry):
     if not SID_RE.fullmatch(sid):
         raise RuntimeError('Invalid server ID')
     page = client.page(sid)
@@ -163,13 +163,25 @@ def process(client, sid, dry):
     # User's original script mentions a plain +24h POST, but the observed UI
     # does not expose that button. Never guess a mutating endpoint.
     print('Plain +24h button absent from observed UI; not submitted', flush=True)
-    if not dry:
-        try:
+    if failures:
+        raise RuntimeError('; '.join(failures))
+
+
+def process(client, sid, dry):
+    if not SID_RE.fullmatch(sid):
+        raise RuntimeError('Invalid server ID')
+    failures = []
+    try:
+        renew(client, sid, dry)
+    except Exception as exc:
+        failures.append('renewal: ' + str(exc)[:200])
+    try:
+        if dry:
+            print('Live status:', client.status(sid), flush=True)
+        else:
             client.ensure_running(sid)
-        except Exception as e:
-            failures.append('power/status check: ' + str(e))
-    else:
-        print('Live status:', client.status(sid), flush=True)
+    except Exception as exc:
+        failures.append('power/status check: ' + str(exc)[:200])
     if failures:
         raise RuntimeError('; '.join(failures))
 
