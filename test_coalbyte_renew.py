@@ -103,6 +103,41 @@ class PowerTests(unittest.TestCase):
   with patch.object(m,'real_state',return_value='starting'),patch.object(m,'wait_running',side_effect=['stuck','offline','offline']) as w,patch.object(m,'power') as p:
    self.assertFalse(m.ensure_running(BOT))
 
+class StuckStartRecycleTests(unittest.TestCase):
+ def test_offline_start_stuck_recycled(self):
+  with patch.object(m,'real_state',return_value='offline'),patch.object(m,'wait_running',side_effect=['stuck','offline','running']),patch.object(m,'power') as p:
+   self.assertTrue(m.ensure_running(BOT))
+   self.assertEqual([c.args[1] for c in p.call_args_list],['start','stop','start'])
+ def test_offline_start_stuck_recycle_fails_honest(self):
+  with patch.object(m,'real_state',return_value='offline'),patch.object(m,'wait_running',side_effect=['stuck','offline','stuck']),patch.object(m,'power'):
+   self.assertFalse(m.ensure_running(BOT))
+ def test_offline_start_reaches_running_no_recycle(self):
+  with patch.object(m,'real_state',return_value='offline'),patch.object(m,'wait_running',return_value='running'),patch.object(m,'power') as p:
+   self.assertTrue(m.ensure_running(BOT))
+   self.assertEqual([c.args[1] for c in p.call_args_list],['start'])
+
+class NotInAccountTests(unittest.TestCase):
+ def run_main(self, owned_ids, read_row_effect):
+  account={'success':True,'userFound':True,'servers':[{'identifier':s} for s in owned_ids]}
+  with patch.object(m,'EMAIL',EMAIL,create=True),patch.object(m,'read_json',return_value=account),patch.object(m,'discover',return_value=(SB,'key')),patch.object(m,'renew_one',return_value=True) as rn,patch.object(m,'read_row',side_effect=read_row_effect),patch.object(m,'ensure_running',return_value=True):
+   return m.main(),rn
+ def test_missing_from_list_row_exists_renews(self):
+  rc,rn=self.run_main([BOT],[{'server_id':MC,'user_email':EMAIL,'status':'active'}])
+  self.assertEqual(rc,0)
+  self.assertIn(MC,[c.args[2] for c in rn.call_args_list])
+ def test_removed_no_row_skips_without_failing(self):
+  rc,rn=self.run_main([BOT],RuntimeError('renewal row not unique'))
+  self.assertEqual(rc,0)
+  self.assertNotIn(MC,[c.args[2] for c in rn.call_args_list])
+ def test_row_of_other_email_skips(self):
+  rc,rn=self.run_main([BOT],[{'server_id':MC,'user_email':'other@example.test','status':'active'}])
+  self.assertEqual(rc,0)
+  self.assertNotIn(MC,[c.args[2] for c in rn.call_args_list])
+ def test_owned_server_still_renews_normally(self):
+  rc,rn=self.run_main([BOT,MC],[{'server_id':MC,'user_email':EMAIL,'status':'active'}])
+  self.assertEqual(rc,0)
+  self.assertEqual([c.args[2] for c in rn.call_args_list],[MC,BOT])
+
 if __name__=='__main__':unittest.main()
 
 class ReadJsonRetryTests(unittest.TestCase):

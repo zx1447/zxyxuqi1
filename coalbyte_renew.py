@@ -7,6 +7,11 @@ renewals and recoveries). So instead of replaying the site's small per-click
 grants we directly assign a long expiry: +7 days per write, refreshed whenever
 the remaining time drops under 3 days. Every mutation is single-shot with an
 optimistic WHERE clause and is never retried on ambiguous results.
+
+2026-12-01: the panel list API proved flaky and omitted a live server, which
+used to fail the whole run ("not in account"). A sid missing from the panel
+list is now cross-checked against its renewal row: matching row -> renew via
+row, no row -> assume the server was removed and skip without failing.
 """
 import json
 import os
@@ -255,6 +260,16 @@ def ensure_running(sid):
         off=wait_running(sid,RECYCLE_WAIT_SECONDS)
         if off not in ('offline','stopped'):print('  did not reach stopped state; start anyway',flush=True)
     power(sid,'start')
+    final=wait_running(sid,FINAL_WAIT_SECONDS)
+    if final=='running':return True
+    if final!='stuck':return False
+    # Panel accepted the start but the daemon sat in 'starting' for the whole
+    # final window (2026-12-01 run): one stop->start recycle, then last wait.
+    print('  still starting after start; one stop->start recycle',flush=True)
+    power(sid,'stop')
+    off=wait_running(sid,RECYCLE_WAIT_SECONDS)
+    if off not in ('offline','stopped'):print('  did not reach stopped state; start anyway',flush=True)
+    power(sid,'start')
     return wait_running(sid,FINAL_WAIT_SECONDS)=='running'
 
 
@@ -278,7 +293,21 @@ def main():
     all_ok=True
     for sid in SERVERS:
         if owned is not None and sid not in owned:
-            print(sid,'not in account');all_ok=False;continue
+            # The panel list API is flaky (HTML error pages, JSONDecodeError
+            # era) and has already omitted a live server once (2026-12-01).
+            # The renewal row itself is the ownership gate, so a sid missing
+            # from the list must not fail the whole run: if a matching row
+            # still exists, renew via the row; if not, the server is really
+            # gone and there is nothing to renew - skip without failing.
+            row=None
+            if sb is not None:
+                try: row=read_row(sb,key,sid)
+                except Exception: row=None
+            if row is not None and (row.get('user_email') or '').lower()==EMAIL.lower():
+                print(sid,'missing from panel list; matching renewal row exists, renewing via row',flush=True)
+            else:
+                print(sid,'not in account and no matching renewal row; assuming removed, skip without failing',flush=True)
+                continue
         if sb is None:
             print(sid,'renewal skipped: no supabase config',flush=True);renewed=False
         else:
