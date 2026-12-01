@@ -1,0 +1,26 @@
+name: Arkya temporary read only status
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check resource and expiry
+        env:
+          ARKYA_API_KEY: ${{ secrets.ARKYA_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,urllib.request,urllib.error,json
+          key=os.environ.get('ARKYA_API_KEY','')
+          if not key:raise SystemExit('Missing ARKYA_API_KEY')
+          u='https://api.arkya.gg/api/resources/ef0897ab-919d-4f82-ad72-a178d5aaa6e7'
+          q=urllib.request.Request(u,headers={'Authorization':'Bearer '+key,'Accept':'application/json','Origin':'https://arkya.gg','User-Agent':'Mozilla/5.0'})
+          try:
+              with urllib.request.urlopen(q,timeout=25) as r: d=json.load(r);print('HTTP',r.status,flush=True)
+          except urllib.error.HTTPError as e:print('HTTP',e.code,flush=True);raise SystemExit(1)
+          p=d.get('pricing') or {};power=d.get('power') or {}
+          print('STATUS',d.get('status'),'POWER',power.get('state'),'EXPIRES',p.get('freeExpiresAt'),'RENEWABLE',p.get('freeRenewableAt'),flush=True)
+          PYCODE
