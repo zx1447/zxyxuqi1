@@ -1,0 +1,36 @@
+name: Hostrix renewal and status
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Read-only check
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: hostrix-renew
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hostrix
+          persist-credentials: false
+      - run: python3 -m pip install -q requests beautifulsoup4
+      - name: Renew and check all servers
+        env:
+          HOSTRIX_USER: ${{ secrets.HOSTRIX_USER }}
+          HOSTRIX_PASS: ${{ secrets.HOSTRIX_PASS }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = 'true' ]; then
+            python3 hostrix_renew.py --dry-run
+          else
+            python3 hostrix_renew.py
+          fi
