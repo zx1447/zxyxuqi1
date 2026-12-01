@@ -1,0 +1,43 @@
+name: Hostrix temporary detail probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: pip install -q requests beautifulsoup4
+      - name: Inspect controls without renewal
+        env:
+          HOSTRIX_USER: ${{ secrets.HOSTRIX_USER }}
+          HOSTRIX_PASS: ${{ secrets.HOSTRIX_PASS }}
+        run: |
+          python3 - <<'PYCODE'
+          import requests,os,bs4,re,urllib.parse
+          s=requests.Session();s.headers['User-Agent']='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+          base='https://hostrix.website';r=s.get(base+'/login',timeout=25);r.raise_for_status();soup=bs4.BeautifulSoup(r.text,'html.parser');csrf=soup.select_one('input[name=csrf_token]')
+          if not csrf:raise RuntimeError('Missing login CSRF')
+          r=s.post(base+'/login',data={'csrf_token':csrf.get('value'),'username':os.environ['HOSTRIX_USER'],'password':os.environ['HOSTRIX_PASS']},timeout=25);print('LOGIN',r.status_code,urllib.parse.urlparse(r.url).path)
+          if urllib.parse.urlparse(r.url).path.startswith('/login'):raise RuntimeError('Login did not reach dashboard; check credentials or verification')
+          r=s.get(base+'/servers/ac1eb5293807',timeout=25);print('SERVER GET',r.status_code,'PATH',urllib.parse.urlparse(r.url).path)
+          if r.status_code!=200 or '/servers/' not in urllib.parse.urlparse(r.url).path:raise RuntimeError('Server inaccessible')
+          soup=bs4.BeautifulSoup(r.text,'html.parser');body=soup.get_text(' ',strip=True);body=re.sub(r'[\w.+-]+@[\w.-]+','[email]',body);print('SERVER TEXT',body[:5000])
+          for x in soup.select('a,button,form,input'):
+           t=x.get_text(' ',strip=True);href=x.get('href') or ''
+           if re.search('renew|redeem|expir|ad|start|stop|power',t+' '+href,re.I):
+            p=urllib.parse.urlparse(href); print('ELEMENT',x.name,'text',t[:100],'href host',p.hostname,'path',p.path,'attr keys',list(x.attrs.keys()),'disabled',x.has_attr('disabled'))
+          for sc in soup.find_all('script'):
+           text=sc.string or ''
+           if re.search('renew|redeem|power|/start',text,re.I):
+            text=re.sub(r'([A-Za-z0-9_-]{30,})','[redacted]',text)
+            for m in list(re.finditer('renew|redeem|power|/start',text,re.I))[:25]:print('SCRIPT',text[max(0,m.start()-120):m.start()+220].replace('\n',' '))
+          
+          for a in soup.select('a[href]'):
+           href=a.get('href') or ''
+           if urllib.parse.urlparse(href).hostname=='cuty.io':
+            q=urllib.parse.parse_qs(urllib.parse.urlparse(href).query);raw=q.get('url',[''])[0]; inner=urllib.parse.urlparse(urllib.parse.unquote(raw));print('CLAIM LINK',a.get_text(' ',strip=True),'wrapped query keys',list(q),'inner host',inner.hostname,'path',inner.path,'query keys',list(urllib.parse.parse_qs(inner.query)),flush=True)
+          for sc in soup.select('script[src]'):print('JS SRC',urllib.parse.urlparse(sc['src']).path)
+          for b in soup.select('button'):print('BUTTON',b.get_text(' ',strip=True)[:60],{k:v for k,v in b.attrs.items() if k.startswith('data-')},'disabled',b.has_attr('disabled'))
+          PYCODE
