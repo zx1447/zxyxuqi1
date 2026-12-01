@@ -1,0 +1,21 @@
+name: Arkya temporary post renewal status
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify expiry and power
+        env:
+          ARKYA_API_KEY: ${{ secrets.ARKYA_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,urllib.request,json
+          req=urllib.request.Request('https://api.arkya.gg/api/resources/ef0897ab-919d-4f82-ad72-a178d5aaa6e7',headers={'Authorization':'Bearer '+os.environ['ARKYA_API_KEY'],'Accept':'application/json','Origin':'https://arkya.gg','User-Agent':'Mozilla/5.0'})
+          with urllib.request.urlopen(req,timeout=25) as r:d=json.load(r)
+          p=d.get('pricing') or {};q=d.get('power') or {}
+          print('VERIFIED STATUS',d.get('status'),'POWER',q.get('state'),'EXPIRES',p.get('freeExpiresAt'),'RENEWABLE',p.get('freeRenewableAt'))
+          PYCODE
