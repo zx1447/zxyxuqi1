@@ -11,6 +11,9 @@ class TestAcore(unittest.TestCase):
   with patch.object(a.time,'time',return_value=1000), patch.object(a,'req',return_value=(422,{'error':'Renewal is available when less than 8 hours remain'})) as req:
    self.assertEqual(a.renew_server('id',1000+48*3600+1),(True,'not_due'));req.assert_not_called()
    self.assertEqual(a.renew_server('id',1000+48*3600),(True,'not_due'));req.assert_called_once()
+ def test_expired_does_not_renew_blindly(self):
+  with patch.object(a.time,'time',return_value=1000),patch.object(a,'req') as req:
+   self.assertEqual(a.renew_server('id',999),(False,'expired'));req.assert_not_called()
  def test_confirm_expiry(self):
   now=time.time()
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={'plan_expires_at':now+7200}):
