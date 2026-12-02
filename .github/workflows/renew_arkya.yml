@@ -1,7 +1,7 @@
 name: Arkya Free Server Auto Renew
 on:
   schedule:
-    - cron: '43 */6 * * *'
+    - cron: '43 0 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,14 +13,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Select every second UTC day
+        id: cadence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          anchor=$(date -u -d '2026-12-04 00:00:00 UTC' +%s)
+          today=$(date -u -d "$(date -u +%F) 00:00:00 UTC" +%s)
+          days=$(( (today - anchor) / 86400 ))
+          if [ "$EVENT_NAME" = 'workflow_dispatch' ] || { [ "$days" -ge 0 ] && [ $((days % 2)) -eq 0 ]; }; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            echo 'Scheduled renewal day or manual dispatch.'
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo 'Not a renewal day; no Arkya requests.'
+          fi
       - name: Checkout isolated Arkya branch
+        if: steps.cadence.outputs.run == 'true'
         uses: actions/checkout@v4
         with:
           ref: arkya
           persist-credentials: false
       - name: Install dependency
+        if: steps.cadence.outputs.run == 'true'
         run: python3 -m pip install -q requests
       - name: Run unit tests
+        if: steps.cadence.outputs.run == 'true'
         run: |
           if ! python3 -m unittest -q test_renew_arkya.py > /tmp/arkya-tests.log 2>&1; then
             cat /tmp/arkya-tests.log
@@ -28,6 +46,7 @@ jobs:
           fi
           echo "11 unit tests passed (simulated)."
       - name: Renew and verify free servers
+        if: steps.cadence.outputs.run == 'true'
         env:
           ARKYA_API_KEY: ${{ secrets.ARKYA_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
