@@ -83,6 +83,7 @@ def login(driver):
     password = os.environ.get('NEXCODEA_PASSWORD', '')
     if not username or not password:
         raise RuntimeError('缺少账号 Secrets')
+    log(f'使用账号 {username[:3]}***（长度 {len(username)}）/ 密码（长度 {len(password)}）')
     stage = time.monotonic()
     load_page(driver, BASE + '/login')
     driver.find_element(By.NAME, 'email').send_keys(username)
@@ -98,7 +99,26 @@ def login(driver):
         "return document.querySelector('[name=g-recaptcha-response]')?.value || ''")))
     log(f'recaptcha token 已取得（{time.monotonic() - stage:.1f}s）')
     driver.find_element(By.CSS_SELECTOR, 'form button[type=submit]').click()
-    WebDriverWait(driver, 35).until(lambda d: urlparse(d.current_url).path != '/login')
+    try:
+        WebDriverWait(driver, 35).until(lambda d: urlparse(d.current_url).path != '/login')
+    except Exception:
+        # Bring back the site's own words so a rejected login is readable in CI.
+        state = driver.execute_script('''
+          const a = document.querySelector('.nx-auth-alert, .alert, [role=alert]');
+          return {url: location.href, title: document.title,
+                  alert: a ? a.innerText.trim() : '',
+                  body_head: (document.body.innerText || '').trim().slice(0, 180)};
+        ''')
+        alert = str(state.get('alert') or state.get('body_head') or '')
+        if 'credenciales' in alert.lower():
+            reason = '凭证不匹配（站点拒绝该账号/密码，需人工核实）'
+        elif 'intentos' in alert.lower() or 'demasiado' in alert.lower():
+            reason = '触发站点登录限流，稍后重试'
+        elif 'expired' in str(state.get('title', '')).lower() or '419' in str(state.get('url', '')):
+            reason = 'CSRF/会话失效（419）'
+        else:
+            reason = f'站点反馈: {alert[:120]!r}'
+        raise RuntimeError(f'登录提交后未跳转（{state.get("url")}）: {reason}')
     if urlparse(driver.current_url).hostname != 'clientes.nexcodea.com':
         raise RuntimeError('登录后的域名不符合预期')
     log(f'✅ 浏览器登录成功（登录阶段共 {time.monotonic() - stage:.1f}s）')
@@ -237,6 +257,7 @@ def main():
     names = []
     try:
         logged_in = False
+        last_login_err = ''
         for attempt in range(1, 3):
             if attempt > 1 and budget_left(deadline) < 150:
                 log('⏹ 预算不足以再试一次登录，停止')
@@ -246,13 +267,15 @@ def main():
                 logged_in = True
                 break
             except Exception as e:
+                last_login_err = str(e)[:200]
                 log(f'⚠️ 登录尝试 {attempt}/2 失败: {type(e).__name__}: {str(e)[:120]}')
         if not logged_in:
-            raise RuntimeError('两次登录尝试均未成功')
+            raise RuntimeError(f'两次登录尝试均未成功；最后一次: {last_login_err}')
         cards = read_cards(driver)
         names = [x[1] for x in cards]
         if not cards:
-            raise RuntimeError('没有免费服务器')
+            body_head = driver.find_element(By.TAG_NAME, 'body').text
+            raise RuntimeError(f'没有免费服务器；页面显示: {body_head[:150]!r}')
         log(f'免费服务器数量: {len(cards)}')
         # Round-robin across servers so the first server cannot consume the
         # entire time budget while leaving later servers unchecked.
