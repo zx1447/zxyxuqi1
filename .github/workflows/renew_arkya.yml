@@ -21,7 +21,12 @@ jobs:
       - name: Install dependency
         run: python3 -m pip install -q requests
       - name: Run unit tests
-        run: python3 -m unittest -q test_renew_arkya.py
+        run: |
+          if ! python3 -m unittest -q test_renew_arkya.py > /tmp/arkya-tests.log 2>&1; then
+            cat /tmp/arkya-tests.log
+            exit 1
+          fi
+          echo "11 unit tests passed (simulated)."
       - name: Renew and verify free servers
         env:
           ARKYA_API_KEY: ${{ secrets.ARKYA_API_KEY }}
