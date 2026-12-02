@@ -1,0 +1,25 @@
+name: bkt temporary direct browser status
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: pip install -q selenium
+      - name: Open site directly without proxy or credentials
+        run: |
+          xvfb-run -a python3 - <<'PYCODE'
+          import time,urllib.parse
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          o=webdriver.ChromeOptions();o.add_argument('--no-sandbox');o.add_argument('--disable-dev-shm-usage');o.add_argument('--no-proxy-server')
+          d=webdriver.Chrome(options=o);d.set_page_load_timeout(40)
+          try:
+              d.get('https://dash.blackhost.pl/');time.sleep(20)
+              print('TITLE',d.title[:100],'PATH',urllib.parse.urlparse(d.current_url).path)
+              print('VISIBLE TEXT',d.find_element(By.TAG_NAME,'body').text.replace('\n',' | ')[:1000])
+          finally:d.quit()
+          PYCODE
