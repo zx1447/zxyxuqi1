@@ -32,6 +32,10 @@ class Tests(unittest.TestCase):
  def test_suspended_no_start(self,p,r):
   with self.assertRaises(RuntimeError):m.check_power(SID)
   r.assert_not_called()
+ @patch.object(m,'resources',return_value=[{'uuid':SID,'server_owner':False}])
+ @patch.object(m,'TOKEN','test')
+ def test_no_owned_servers_fails(self,r):
+  with self.assertRaises(RuntimeError):m.run()
  @patch.object(m,'check_power')
  @patch.object(m,'check_and_renew',side_effect=RuntimeError('error'))
  @patch.object(m,'resources',return_value=[{'uuid':SID,'server_owner':True}])
