@@ -50,7 +50,7 @@ class Tests(unittest.TestCase):
     @patch.object(a,'ensure_running')
     @patch.object(a,'check_and_renew',side_effect=RuntimeError('bad renewal'))
     def test_power_checked_after_renewal_failure(self,renew,power):
-        api=Mock();api.get.return_value={'items':[{'id':ID,'isFree':True,'family':'AGS'}]};api.resource.return_value=res()
+        api=Mock();api.get.return_value={'items':[{'id':ID,'isFree':True,'family':'GAME','rangeCode':'AGS'}]};api.resource.return_value=res()
         with self.assertRaises(RuntimeError):a.run(api)
         power.assert_called_once()
 if __name__=='__main__':unittest.main()
