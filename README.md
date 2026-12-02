@@ -1,13 +1,13 @@
 # AcoreHost
 
-代码位于独立 `acorehost` 分支；main 的工作流每 6 小时运行，无自派发，每个 job 最多 15 分钟。
+Code lives on the independent `acorehost` branch; the workflow in main checks every six hours and has a 15-minute timeout. It does not self-dispatch. Credentials are read only from Actions Secret `ACORE_API_KEY`.
 
-- 每台只计一次综合结果。按用户要求，running 和 starting 视为非停止；starting 只如实报告，不代表游戏进程已就绪，不重复启动。其他过渡状态等待复查。
-- 已知计划剩余超过 48 小时则不续；到期时间未知时也不续，并明确报未验证失败。
-- 续期接口报告成功后，必须对比真实到期时间；读不到或没有推迟则失败。
-- 不论续期能否进行，都检查状态；服务器停机时通过面板启动接口尝试启动并复查。状态未知或过渡状态不会盲目重复下发指令。
-- restore 可能影响计划期限，语义未核明时不调用；挂起时仍会尝试启动并如实报告失败。
-- 当前已知 API 不提供计划到期时间，续期能力受阻；需要面板实际网络请求或其他可靠的到期接口。
-- 自测：`python -m unittest test_renew_acorehost`。API key 使用现有 Actions Secret。
+## Safety and known limitation
 
-- 资源接口明确返回 409 `server is suspended` 且清单也显示挂起时，仍按要求尝试一次 `storage/start`；站点若提示存储转移未完成，明确报失败，不重复提交或盲目 restore。其他资源错误不假定为停机。
+- Read each server's plan expiry. Renew only if the expiry is known and no more than 48 hours away. If unknown, **do not renew** and report failure. Some hosts additionally impose an eight-hour server-side renewal window.
+- A successful renewal response is not sufficient: independently re-read expiry and require it to increase.
+- Whether or not renewal is possible, inspect each server's status and attempt the documented-by-observation `storage/start` when stopped or explicitly suspended. Do not guess an offline state after a generic network failure. `running` and `starting` satisfy the user's non-stopped condition; `starting` is not reported as running. Avoid duplicate power calls after an uncertain outcome.
+- `restore` is not used: it changes suspension and may change the plan or expiry, whose exact effect has not been verified. A 422 requiring storage transfer is reported as failure; do not blindly repeat it or bypass it.
+- Current client API does not expose the plan expiry. This blocks verified renewal under the user's 48-hour rule. The `nice` server was suspended at the latest read-only check, and historical `storage/start` returned 422 asking to wait for storage transfer. This needs an authenticated panel renewal/expiration view or provider assistance. Merely enabling the workflow does not fix those server-side issues.
+
+Local tests: `python -m unittest -q test_renew_acorehost.py`.
