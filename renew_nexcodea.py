@@ -3,6 +3,10 @@
 
 Never fabricates a completed view or bypasses an ad blocker. One bounded run,
 no self-dispatch. Stop on ambiguous state or any unverified action.
+
+Runner-side stalls (GitHub cron 延迟丢跑 + runner 到站点的网络间歇卡死) showed
+up as bare TimeoutException with no stage info, so every stage is timed and
+page loads / login are retried within the run budget.
 """
 import os
 import re
@@ -20,11 +24,31 @@ BASE = 'https://clientes.nexcodea.com'
 # The site permits a maximum of 24 hours. Reserve as much as possible while
 # leaving the advertised 30-minute grant available without overfilling.
 TARGET_SECONDS = 23 * 3600 + 30 * 60
-RUN_BUDGET_SECONDS = 10 * 60
+RUN_BUDGET_SECONDS = 12 * 60
 
 
 def log(message):
     print(message, flush=True)
+
+
+def budget_left(deadline):
+    return deadline - time.monotonic()
+
+
+def load_page(driver, url, attempts=2):
+    """GET with one retry: a stalled load must not abort the whole run."""
+    path = urlparse(url).path or '/'
+    for attempt in range(1, attempts + 1):
+        started = time.monotonic()
+        try:
+            driver.get(url)
+            log(f'🌐 {path} 加载完成，用时 {time.monotonic() - started:.1f}s')
+            return
+        except Exception as e:
+            log(f'⚠️ 第 {attempt}/{attempts} 次加载 {path} 失败: {type(e).__name__}（{time.monotonic() - started:.1f}s）')
+            if attempt == attempts:
+                raise
+            time.sleep(4)
 
 
 def expiry_from_text(text):
@@ -59,21 +83,25 @@ def login(driver):
     password = os.environ.get('NEXCODEA_PASSWORD', '')
     if not username or not password:
         raise RuntimeError('缺少账号 Secrets')
-    driver.get(BASE + '/login')
+    stage = time.monotonic()
+    load_page(driver, BASE + '/login')
     driver.find_element(By.NAME, 'email').send_keys(username)
     driver.find_element(By.NAME, 'password').send_keys(password)
-    iframe = WebDriverWait(driver, 20).until(
+    iframe = WebDriverWait(driver, 25).until(
         lambda d: d.find_element(By.CSS_SELECTOR, 'iframe[src*="recaptcha/api2/anchor"]'))
+    log(f'recaptcha iframe 出现（登录开始后 {time.monotonic() - stage:.1f}s）')
     driver.switch_to.frame(iframe)
-    WebDriverWait(driver, 20).until(EC.element_to_be_clickable((By.ID, 'recaptcha-anchor'))).click()
+    WebDriverWait(driver, 25).until(EC.element_to_be_clickable((By.ID, 'recaptcha-anchor'))).click()
+    log(f'anchor 已点击（{time.monotonic() - stage:.1f}s），等待 token')
     driver.switch_to.default_content()
-    WebDriverWait(driver, 20).until(lambda d: bool(d.execute_script(
+    WebDriverWait(driver, 25).until(lambda d: bool(d.execute_script(
         "return document.querySelector('[name=g-recaptcha-response]')?.value || ''")))
+    log(f'recaptcha token 已取得（{time.monotonic() - stage:.1f}s）')
     driver.find_element(By.CSS_SELECTOR, 'form button[type=submit]').click()
-    WebDriverWait(driver, 30).until(lambda d: urlparse(d.current_url).path != '/login')
+    WebDriverWait(driver, 35).until(lambda d: urlparse(d.current_url).path != '/login')
     if urlparse(driver.current_url).hostname != 'clientes.nexcodea.com':
         raise RuntimeError('登录后的域名不符合预期')
-    log('✅ 浏览器登录成功')
+    log(f'✅ 浏览器登录成功（登录阶段共 {time.monotonic() - stage:.1f}s）')
 
 
 def card_info(card):
@@ -88,7 +116,7 @@ def card_info(card):
 
 
 def read_cards(driver):
-    driver.get(BASE + '/tiempo-gratis')
+    load_page(driver, BASE + '/tiempo-gratis')
     elements = WebDriverWait(driver, 25).until(lambda d: d.find_elements(By.CSS_SELECTOR, '[data-free-server]'))
     return [card_info(c) for c in elements]
 
@@ -181,7 +209,7 @@ def service_state(body, name):
 
 def check_services(driver, names):
     """Read portal status; do not fabricate a running or power-start result."""
-    driver.get(BASE + '/servers')
+    load_page(driver, BASE + '/servers')
     try:
         WebDriverWait(driver, 20).until(lambda d: all(service_state(d.find_element(By.TAG_NAME, 'body').text, n) for n in names))
     except Exception:
@@ -208,7 +236,19 @@ def main():
     failed = False
     names = []
     try:
-        login(driver)
+        logged_in = False
+        for attempt in range(1, 3):
+            if attempt > 1 and budget_left(deadline) < 150:
+                log('⏹ 预算不足以再试一次登录，停止')
+                break
+            try:
+                login(driver)
+                logged_in = True
+                break
+            except Exception as e:
+                log(f'⚠️ 登录尝试 {attempt}/2 失败: {type(e).__name__}: {str(e)[:120]}')
+        if not logged_in:
+            raise RuntimeError('两次登录尝试均未成功')
         cards = read_cards(driver)
         names = [x[1] for x in cards]
         if not cards:
