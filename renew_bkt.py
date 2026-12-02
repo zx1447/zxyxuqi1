@@ -91,7 +91,7 @@ SOLVER = (os.environ.get("BH_SOLVER") or "auto").strip().lower()
 CAP_KEY = (os.environ.get("BH_CAPSOLVER_KEY") or "").strip()
 TC_KEY = (os.environ.get("BH_2CAPTCHA_KEY") or "").strip()
 FORCE = os.environ.get("BH_FORCE") == "1"
-RUN_MINUTES = int(os.environ.get("RUN_MINUTES") or 14)      # 单轮上限（≤15 分钟硬约束）
+RUN_MINUTES = max(1, min(10, int(os.environ.get("RUN_MINUTES") or 10)))      # 单轮上限（≤15 分钟硬约束）
 NEAR_WINDOW_SEC = 3 * 3600                                  # 剩余 ≤3h 视为「接近窗口」
 WAIT_WINDOW_DISABLED = os.environ.get("BH_WAIT_WINDOW") == "0"
 SITEKEY = _d("MHg0QUFBQUFBQmRyTW5yZ1lQMTl2QXpU")
@@ -103,13 +103,13 @@ CST = timezone(timedelta(hours=8))
 
 # ---------------------------------------------------------------- 家宽出口
 # 家宽订阅接口（b64 内置，防检索；BH_SUB_URL 可覆盖）
-DEFAULT_SUB_URL = _d("aHR0cDovLzgzLjE2OC45NC4yMzc6MzAyMDAvYXBpL3Byb3h5L3N1YnNjcmlwdGlvbi9mNGYzMDNiNTJiOWMyN2M1YmUzZjE0MTMzYjAxYjcyZWQ4YjQ2ZjY3M2JiMzFmNzcxZGEwZTg1NzczNWNkM2U0")
+DEFAULT_SUB_URL = ""  # No embedded proxy subscriptions
 # 内置兜底节点（订阅拉不到时用；隧道轮换后可能过期，仅救急）
-FALLBACK_VLESS_URL = _d("dmxlc3M6Ly81Y2ViNDFiYS1hNjQ3LTQ2ZjctOGM1MC04MjRlYTUyOTQxYTNAcmFwaWQtb3BlcmF0aW5nLWdyZWF0ZXItdGVybXMudHJ5Y2xvdWRmbGFyZS5jb206NDQzP3R5cGU9d3Mmc2VjdXJpdHk9dGxzJnBhdGg9JTJGc3RhdGljJTJGYXNzZXRzJTJGYzEwZGRkNTA2NTQ3LmpzJnNuaT1yYXBpZC1vcGVyYXRpbmctZ3JlYXRlci10ZXJtcy50cnljbG91ZGZsYXJlLmNvbSZmcD1jaHJvbWUjQW95b3UtUHJveHktVkxFU1M=")
+FALLBACK_VLESS_URL = ""  # No embedded proxy credentials
 
 SUB_URL = (os.environ.get("BH_SUB_URL") or "").strip() or DEFAULT_SUB_URL
 VLESS_URL = (os.environ.get("BH_VLESS_URL") or "").strip()
-PROXY_MODE = (os.environ.get("BH_PROXY") or "auto").strip().lower()
+PROXY_MODE = (os.environ.get("BH_PROXY") or "0").strip().lower()
 SOCKS_PORT = 10808
 XRAY_BIN_ENV = os.environ.get("XRAY_BIN", "").strip()
 XRAY_CFG = os.path.join(tempfile.gettempdir(), "bkt_xray_config.json")
@@ -679,9 +679,12 @@ def browser_renew_uc():
         import pyautogui
     except Exception:
         return False, "缺 pyautogui（pip install pyautogui python-xlib）"
-    log("🌐 启动 undetected-chromedriver（挂 SOCKS5 家宽出口）...")
+    log("🌐 启动浏览器（%s）..." % ("已配置出口" if XRAY_PROC else "直连"))
     opts = uc.ChromeOptions()
-    opts.add_argument(f"--proxy-server=socks5://127.0.0.1:{SOCKS_PORT}")
+    if XRAY_PROC:
+        opts.add_argument(f"--proxy-server=socks5://127.0.0.1:{SOCKS_PORT}")
+    else:
+        opts.add_argument("--no-proxy-server")
     opts.add_argument("--window-size=1280,800")
     opts.add_argument("--window-position=0,0")
     # 无 GPU 环境必须开软件 WebGL，否则 Turnstile 挑战永远卡加载
@@ -781,27 +784,38 @@ def game_stats():
 
 
 def ensure_started():
-    """确保服务器在跑（续期后必须启动）。返回 (ok, 说明)。"""
+    """Start only confirmed stopped servers; verify actual state, never trust 204/429 alone."""
     st = game_stats()
     if not st:
         return False, "读不到运行状态"
-    status = st.get("status")
-    detail = (st.get("stats") or {}).get("status")
+    status = str(st.get("status") or "").lower()
+    detail = str((st.get("stats") or {}).get("status") or "").lower()
     SERVER_STATUS["value"] = f"{status}/{detail}"
     log(f"🔌 当前运行状态：{status} / {detail}")
-    if status in ("running", "starting") or detail in ("running", "starting"):
-        log("✅ 服务器已在运行，无需启动")
-        return True, "already-" + str(status)
-
-    code, body = api(f"/api/v1/servers/game/{SERVER_NUM_ID}/power",
-                     method="POST", body={"action": "start"}, use_pat=True)
-    if code == 204:
-        log("🚀 已发送启动指令（HTTP 204）")
-        return True, "started"
-    if code == 429:
-        log("⏳ 电源冷却中（3 秒），视为已启动")
-        return True, "cooldown"
-    return False, f"HTTP {code} {str(body)[:150]}"
+    if status == "running" or detail == "running":
+        return True, "running"
+    if status == "starting" or detail == "starting":
+        log("⏳ 正在启动，不重复发送；复查运行状态")
+    elif status in ("offline", "stopped") or detail in ("offline", "stopped"):
+        code, body = api(f"/api/v1/servers/game/{SERVER_NUM_ID}/power",
+                         method="POST", body={"action": "start"}, use_pat=True)
+        log(f"🚀 启动接口 HTTP {code}；以状态复查为准")
+        if code not in (0, 200, 202, 204, 429):
+            return False, f"启动请求被拒 HTTP {code}"
+    else:
+        return False, "状态未知或过渡中，不盲目启动: " + str(status or detail)
+    for attempt in range(15):
+        time.sleep(6)
+        latest = game_stats()
+        primary = str(latest.get("status") or "").lower()
+        secondary = str((latest.get("stats") or {}).get("status") or "").lower()
+        SERVER_STATUS["value"] = f"{primary}/{secondary}"
+        log(f"🔍 启动复查 {(attempt+1)*6}s：{primary}/{secondary}")
+        if primary == "running" or secondary == "running":
+            return True, "running"
+        if not latest or primary not in ("starting", "stopped", "offline", "running"):
+            break
+    return False, "无法确认 running；最后状态 " + SERVER_STATUS["value"]
 
 
 def wait_for_window(max_wait_sec):
@@ -830,17 +844,26 @@ def wait_for_window(max_wait_sec):
 def main():
     gate_only = "--gate" in sys.argv
     if not COOKIE:
-        log("❌ 缺少 BH_COOKIE（浏览器 F12 → 请求标头 → Cookie 整行）")
+        log("❌ 缺少 BH_COOKIE；仍尝试用 PAT 检查运行状态")
+        if AUTO_START and PAT:
+            ok, note = ensure_started()
+            log(("状态核查: " if ok else "⚠️ 状态核查失败: ") + note)
         return 2
     log(f"🎯 bkt 免费服续期 · solver={SOLVER} · proxy={PROXY_MODE}")
     exp, user = check_session()
     if not exp:
-        log("❌ 会话无效（get-session 无返回）——BH_COOKIE 过期或抄错")
+        log("❌ 无法验证 Cookie 会话（可能网络拦截或会话失效，不推断密码错误）")
+        if AUTO_START and PAT:
+            ok, note = ensure_started()
+            log(("状态核查: " if ok else "⚠️ 状态核查失败: ") + note)
         return 3
 
     fs, err = get_status()
     if err:
-        log(f"❌ 取状态失败: {err}")
+        log(f"❌ 取续期状态失败: {err}")
+        if AUTO_START and PAT:
+            ok, note = ensure_started()
+            log(("状态核查: " if ok else "⚠️ 状态核查失败: ") + note)
         return 3
     secs = fs.get("secondsRemaining")
     can = fs.get("canRenew")
@@ -879,7 +902,7 @@ def main():
         if near and not WAIT_WINDOW_DISABLED:
             log(f"⏳ 剩余 {secs/3600:.2f}h ≤ 阈值 {NEAR_WINDOW_SEC/3600:.1f}h，"
                 f"轮内等窗口（最多 {RUN_MINUTES} 分钟）")
-            fs = wait_for_window(RUN_MINUTES * 60 - 60)
+            fs = wait_for_window(max(0, min(300, RUN_MINUTES * 60 - 60)))
             if fs:
                 can = True
                 secs = fs.get("secondsRemaining")
@@ -890,7 +913,7 @@ def main():
                        can_renew=False)
             out(action="wait", seconds_remaining=secs, active_until=exp_at,
                 server_status=SERVER_STATUS["value"])
-            return 0
+            return 0 if not AUTO_START or (PAT and started) else 6
         log("🚀 窗口已在本轮内打开，继续解算")
 
     solver = pick_solver()
@@ -903,7 +926,10 @@ def main():
                    active_until=exp_at, can_renew=True)
         out(action="window_open_no_solver", seconds_remaining=secs,
             active_until=exp_at)
-        return 0
+        if AUTO_START and PAT:
+            ok, note = ensure_started()
+            log(("状态核查: " if ok else "⚠️ 状态核查失败: ") + note)
+        return 4
 
     # ---- capsolver / 2captcha：打码平台出 token，直连 POST（旧通道）----
     if solver in ("capsolver", "2captcha"):
@@ -920,11 +946,18 @@ def main():
             out(action="renew_rejected", error=str(msg))
             return 5
         log(f"🎉 续期请求成功：{json.dumps(raw, ensure_ascii=False)[:200]}")
+        started = not AUTO_START
+        if AUTO_START and PAT:
+            started, note = ensure_started()
+            log(("状态核查: " if started else "⚠️ 状态核查失败: ") + note)
         time.sleep(4)
         fs2, err2 = get_status()
         if not err2:
             secs2 = fs2.get("secondsRemaining")
             gain = (secs2 - secs) / 3600 if isinstance(secs2, (int, float)) else None
+            if not isinstance(gain, (int, float)) or gain <= 0 or not fs2.get("activeUntil") or not exp_at or datetime.fromisoformat(fs2["activeUntil"].replace("Z", "+00:00")) <= datetime.fromisoformat(exp_at.replace("Z", "+00:00")):
+                log("❌ 续期后到期时间没有确认延后")
+                return 5
             log(f"✅ 校验：剩余 {secs/3600:.2f}h → {secs2/3600:.2f}h"
                 f"（+{gain:.2f}h）· 新到期 {cst(fs2.get('activeUntil'))}")
             save_state(action="renewed", solver=solver, before_seconds=secs,
@@ -932,11 +965,12 @@ def main():
                        gain_hours=gain, last_renew=datetime.now(timezone.utc)
                        .strftime("%Y-%m-%dT%H:%M:%SZ"))
             out(action="renewed", solver=solver, gain_hours=gain,
-                active_until=fs2.get("activeUntil"), seconds_remaining=secs2)
-            return 0
+                active_until=fs2.get("activeUntil"), seconds_remaining=secs2,
+                server_status=SERVER_STATUS["value"])
+            return 0 if started else 6
         save_state(action="renewed_unverified", solver=solver)
         out(action="renewed_unverified", solver=solver)
-        return 0
+        return 5
 
     # ---- browser：UC 真浏览器 + 家宽出口，解算与提交都在浏览器里 ----
     proxy_ok = False
@@ -954,9 +988,13 @@ def main():
             save_state(action="solve_failed", solver="browser", proxy=proxy_ok,
                        error=info)
             out(action="solve_failed", solver="browser", error=info)
+            if AUTO_START and PAT:
+                started, note = ensure_started()
+                log(("状态核查: " if started else "⚠️ 状态核查失败: ") + note)
             return 4
         log(f"🎉 续期请求成功：{info}")
         # 续期后必须启动服务器（用户明确要求）
+        started = not AUTO_START
         if AUTO_START and PAT:
             time.sleep(3)
             started, note = ensure_started()
@@ -966,6 +1004,9 @@ def main():
         if not err2:
             secs2 = fs2.get("secondsRemaining")
             gain = (secs2 - secs) / 3600 if isinstance(secs2, (int, float)) else None
+            if not isinstance(gain, (int, float)) or gain <= 0 or not fs2.get("activeUntil") or not exp_at or datetime.fromisoformat(fs2["activeUntil"].replace("Z", "+00:00")) <= datetime.fromisoformat(exp_at.replace("Z", "+00:00")):
+                log("❌ 续期后到期时间没有确认延后")
+                return 5
             log(f"✅ 校验：剩余 {secs/3600:.2f}h → {secs2/3600:.2f}h"
                 f"（+{gain:.2f}h）· 新到期 {cst(fs2.get('activeUntil'))}")
             save_state(action="renewed", solver="browser", proxy=proxy_ok,
@@ -974,11 +1015,13 @@ def main():
                        last_renew=datetime.now(timezone.utc)
                        .strftime("%Y-%m-%dT%H:%M:%SZ"))
             out(action="renewed", solver="browser", gain_hours=gain,
-                active_until=fs2.get("activeUntil"), seconds_remaining=secs2)
-            return 0
+                active_until=fs2.get("activeUntil"), seconds_remaining=secs2,
+                server_status=SERVER_STATUS["value"])
+            return 0 if started else 6
         save_state(action="renewed_unverified", solver="browser", proxy=proxy_ok)
         out(action="renewed_unverified", solver="browser")
-        return 0
+        log("❌ 无法独立复查到期时间")
+        return 5
     finally:
         if XRAY_PROC:
             stop_xray(XRAY_PROC)
