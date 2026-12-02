@@ -1,0 +1,30 @@
+name: Meowlix free server renewal
+on:
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meowlix-renew
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: meowlix
+          persist-credentials: false
+      - name: Run safety tests
+        run: |
+          if ! python3 -m unittest -q test_meowlix.py > /tmp/meowlix-tests.log 2>&1; then
+            cat /tmp/meowlix-tests.log
+            exit 1
+          fi
+          echo '8 simulated tests passed.'
+      - name: Check free renewal and server power
+        env:
+          MEOWLIX_API_KEY: ${{ secrets.MEOWLIX_API_KEY }}
+        run: python3 meowlix_renew.py
