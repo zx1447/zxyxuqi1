@@ -23,7 +23,7 @@ jobs:
             cat /tmp/acore-tests.log
             exit 1
           fi
-          echo '14 simulated tests passed.'
+          echo '15 simulated tests passed.'
       - name: Check expiry and power for all servers
         env:
           ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
