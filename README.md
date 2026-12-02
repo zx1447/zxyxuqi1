@@ -1,13 +1,9 @@
 # AcoreHost
 
-Code lives on the independent `acorehost` branch; the workflow in main checks every six hours and has a 15-minute timeout. It does not self-dispatch. Credentials are read only from Actions Secret `ACORE_API_KEY`.
+The code lives on the isolated `acorehost` branch; the main workflow runs every six hours, with a 15-minute timeout and no self-dispatch. The credential is the GitHub Secret `ACORE_API_KEY`.
 
-## Safety and known limitation
+At the user's updated request, each check attempts renewal once and lets the site's renewal window decide eligibility. If the panel says the window is not yet open, the script skips renewal. It does not automatically restore suspended services, whose effects on expiry are not verified. The client API currently does not expose a plan expiry: an affirmative `renewed=true` response without before/after expiry is reported as accepted but **not independently verified**, not as a proven renewal. If both dates are available, require the expiry to increase.
 
-- Read each server's plan expiry. Renew only if the expiry is known and no more than 48 hours away. If unknown, **do not renew** and report failure. Some hosts additionally impose an eight-hour server-side renewal window.
-- A successful renewal response is not sufficient: independently re-read expiry and require it to increase.
-- Whether or not renewal is possible, inspect each server's status and attempt the documented-by-observation `storage/start` when stopped or explicitly suspended. Do not guess an offline state after a generic network failure. `running` and `starting` satisfy the user's non-stopped condition; `starting` is not reported as running. Avoid duplicate power calls after an uncertain outcome.
-- `restore` is not used: it changes suspension and may change the plan or expiry, whose exact effect has not been verified. A 422 requiring storage transfer is reported as failure; do not blindly repeat it or bypass it.
-- Current client API does not expose the plan expiry. This blocks verified renewal under the user's 48-hour rule. The `nice` server was suspended at the latest read-only check, and historical `storage/start` returned 422 asking to wait for storage transfer. This needs an authenticated panel renewal/expiration view or provider assistance. Merely enabling the workflow does not fix those server-side issues.
+Whether or not renewal is possible, inspect each server and attempt start as appropriate. `starting` satisfies the user's non-stopped condition but is not described as `running`. Suspended services may reject `storage/start` with 422 requiring storage transfer; no blind retry or restore is used. Errors remain visible. The previous 48-hour restriction was explicitly replaced by the user's direction to renew whenever the site permits.
 
-Local tests: `python -m unittest -q test_renew_acorehost.py`.
+Tests: `python -m unittest -q test_renew_acorehost.py`.
