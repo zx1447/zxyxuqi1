@@ -4,22 +4,21 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('acore', str(Path(__file__).with_name('renew_acorehost.py')))
 a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
 class TestAcore(unittest.TestCase):
- def test_unknown_does_not_renew(self):
-  with patch.object(a,'req') as req:
-   self.assertEqual(a.renew_server('id',None),(False,'expiry_unknown'));req.assert_not_called()
- def test_48_hours(self):
-  with patch.object(a.time,'time',return_value=1000), patch.object(a,'req',return_value=(422,{'error':'Renewal is available when less than 8 hours remain'})) as req:
-   self.assertEqual(a.renew_server('id',1000+48*3600+1),(True,'not_due'));req.assert_not_called()
-   self.assertEqual(a.renew_server('id',1000+48*3600),(True,'not_due'));req.assert_called_once()
- def test_expired_does_not_renew_blindly(self):
-  with patch.object(a.time,'time',return_value=1000),patch.object(a,'req') as req:
-   self.assertEqual(a.renew_server('id',999),(False,'expired'));req.assert_not_called()
+ def test_unknown_expiry_tries_renew_once(self):
+  with patch.object(a,'req',return_value=(422,{'error':'Renewal is available when less than 8 hours remain'})) as req:
+   self.assertEqual(a.renew_server('id',None),(True,'not_due'));req.assert_called_once()
+ def test_server_window_controls_renewal(self):
+  with patch.object(a,'req',return_value=(422,{'error':'Renewal is available when less than 8 hours remain'})) as req:
+   self.assertEqual(a.renew_server('id',time.time()+60*3600),(True,'not_due'));req.assert_called_once()
+ def test_accepted_without_expiry_is_unverified(self):
+  with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={}):
+   self.assertEqual(a.renew_server('id',None),(False,'accepted_unverified'))
  def test_confirm_expiry(self):
   now=time.time()
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={'plan_expires_at':now+7200}):
    self.assertEqual(a.renew_server('id',now+3600),(True,'renewed'))
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={}):
-   self.assertEqual(a.renew_server('id',now+3600),(False,'unverified'))
+   self.assertEqual(a.renew_server('id',now+3600),(False,'accepted_unverified'))
  def test_starting_counts_nonstopped_no_restart(self):
   with patch.object(a,'get_state',return_value=('starting',500,100)), patch.object(a,'wait_running') as wait, patch.object(a,'req') as req:
    self.assertTrue(a.ensure_running('id',False));req.assert_not_called();wait.assert_not_called()
@@ -48,8 +47,8 @@ class TestAcore(unittest.TestCase):
   with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'req') as req:
    self.assertFalse(a.ensure_running('id',False));req.assert_not_called()
  def test_unknown_expiry_still_checks_and_no_restore(self):
-  with patch.object(a,'get_details',return_value={}), patch.object(a,'ensure_running',return_value=True) as start,patch.object(a,'req') as req:
-   ok,row=a.inspect_server({'uuid':'1','is_suspended':True});self.assertFalse(ok);start.assert_called_once();req.assert_not_called()
+  with patch.object(a,'get_details',return_value={}), patch.object(a,'ensure_running',return_value=True) as start,patch.object(a,'req',return_value=(422,{'error':'server is suspended'})) as req:
+   ok,row=a.inspect_server({'uuid':'1','is_suspended':True});self.assertFalse(ok);start.assert_called_once();req.assert_called_once();self.assertTrue(req.call_args.args[0].endswith('/renew'))
  def test_count_once(self):
   with patch.object(a,'req',return_value=(200,{'servers':{'data':[{'uuid':'1'},{'uuid':'2'}]}})),patch.object(a,'inspect_server',side_effect=[(True,('1',)),(False,('2',))]):
    ok,total,rows=a.pass_once();self.assertEqual((ok,total,len(rows)),(1,2,2))
