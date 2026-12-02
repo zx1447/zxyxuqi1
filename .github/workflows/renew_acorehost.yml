@@ -1,21 +1,13 @@
 name: AcoreHost Renew
-
-# AcoreHosting 免费服计划自动续期（dev.sqidgeon.serverplans）
-#  · 单轮巡检（不接力、不自派发）：确认最后 48 小时才续期，并复查到期与运行状态
-#  · 没在跑 → POST {EXT}/storage/start {"server":uuid} 点启动（续期不能替代启动）
-#  · cron 每 9 小时一次；单轮 15 分钟上限
 on:
   schedule:
-    - cron: '23 */9 * * *'
+    - cron: '23 */6 * * *'
   workflow_dispatch:
-
 concurrency:
-  group: acore-renew-${{ github.ref_name || 'manual' }}
+  group: acore-renew
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
   renew:
     runs-on: ubuntu-latest
@@ -24,14 +16,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: acorehost
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: 逐台续期并检查运行状态
-        id: renew
+          persist-credentials: false
+      - name: Run simulated safety tests
+        run: |
+          if ! python3 -m unittest -q test_renew_acorehost.py > /tmp/acore-tests.log 2>&1; then
+            cat /tmp/acore-tests.log
+            exit 1
+          fi
+          echo '14 simulated tests passed.'
+      - name: Check expiry and power for all servers
         env:
           ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
         run: python3 renew_acorehost.py
-
