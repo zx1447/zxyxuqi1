@@ -7,3 +7,5 @@ At the user's updated request, each check attempts renewal once and lets the sit
 Whether or not renewal is possible, inspect each server and attempt start as appropriate. `starting` satisfies the user's non-stopped condition but is not described as `running`. Suspended services may reject `storage/start` with 422 requiring storage transfer; no blind retry or restore is used. Errors remain visible. The previous 48-hour restriction was explicitly replaced by the user's direction to renew whenever the site permits.
 
 Tests: `python -m unittest -q test_renew_acorehost.py`.
+
+2026-12-02: the website explicitly requested Unsuspend. A one-off controlled `restore` removed suspension and completed the reported transfer flag; a subsequent renewal was refused as earlier than the site's <8-hour window. Immediate and five-minute-later `storage/start` attempts both returned 422 requiring a storage transfer. As of the second check the resource was `offline`, not running. `is_transferring=false` did not prove the extension was ready. The scheduled workflow does not automatically repeat restore; it checks renewal and startup as described above.
