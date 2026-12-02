@@ -2,7 +2,7 @@
 """AcoreHost 独立续期检查：站点窗口、到期复查与启动状态核验。
 
 每台只计一次；不能续也检查并尝试启动。按用户要求 starting 算非停止，但不假称 running。
-到期时间未知时不续期；续期后必须核对到期时间。
+按网站实际窗口尝试续期，续期后尽可能核对到期时间；无法核对时明确报未验证。
 """
 import json
 import os
@@ -198,34 +198,27 @@ def ensure_running(uuid, listed_suspended):
 
 
 def renew_server(uuid, old_expiry):
+    """按网站许可尝试一次；没有独立到期数据时不虚报验证成功。"""
     if old_expiry is None:
-        log('  ❌ 计划到期时间未知：无法核实是否进入最后 48 小时，跳过续期')
-        return False, 'expiry_unknown'
-    remaining = old_expiry - time.time()
-    if remaining < 0:
-        log('  ❌ 计划已到期，不能确认属于到期前最后 48 小时；不盲目续期')
-        return False, 'expired'
-    if remaining > 48*3600:
-        log('  ⏳ 剩余超过 48 小时，本轮不续期')
-        return True, 'not_due'
+        log('  ⚠️ 到期时间不可读：按网站续期窗口尝试一次')
     try:
         code, data = req(f'{EXT}/renew', method='POST', body={'server':uuid}, retries=1)
     except Exception as e:
-        log(f'  ❌ 续期请求异常: {type(e).__name__}')
+        log(f'  ❌ 续期请求异常: {type(e).__name__}；不盲目重复')
         return False, 'error'
     msg = errmsg(data)
     if code == 422 and 'renewal is available when less than 8 hours remain' in msg.lower():
-        log('  ⏳ 站点返回未到续期窗口')
+        log('  ⏳ 面板报告未到续期窗口，跳过')
         return True, 'not_due'
     if code != 200 or not isinstance(data,dict) or data.get('renewed') is not True:
         log(f'  ❌ 续期未确认: HTTP {code}, {msg[:150]}')
         return False, 'error'
-    log('  ⏳ 续期接口报告 renewed=true，正在复核计划到期时间')
+    log('  ⏳ 接口报告 renewed=true，复查实际计划到期')
     time.sleep(3)
     new_expiry = expiry_from(get_details(uuid))
     if old_expiry is None or new_expiry is None:
-        log('  ❌ 到期时间不可读，无法核实续期是否生效')
-        return False, 'unverified'
+        log('  ⚠️ 网站接受续期，但没有前后到期时间，无法独立核实')
+        return False, 'accepted_unverified'
     if new_expiry <= old_expiry:
         log('  ❌ 到期时间未延后，续期未核实')
         return False, 'unverified'
