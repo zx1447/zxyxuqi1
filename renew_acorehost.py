@@ -201,7 +201,11 @@ def renew_server(uuid, old_expiry):
     if old_expiry is None:
         log('  ❌ 计划到期时间未知：无法核实是否进入最后 48 小时，跳过续期')
         return False, 'expiry_unknown'
-    if old_expiry - time.time() > 48*3600:
+    remaining = old_expiry - time.time()
+    if remaining < 0:
+        log('  ❌ 计划已到期，不能确认属于到期前最后 48 小时；不盲目续期')
+        return False, 'expired'
+    if remaining > 48*3600:
         log('  ⏳ 剩余超过 48 小时，本轮不续期')
         return True, 'not_due'
     try:
