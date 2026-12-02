@@ -126,9 +126,9 @@ def run():
     if not TOKEN: raise RuntimeError('Missing MEOWLIX_API_KEY')
     servers = resources(); print('Server count', len(servers), flush=True)
     failures = []
-    for s in servers:
-        if s.get('server_owner') is not True:
-            print('Skip non-owned server', str(s.get('uuid'))[:8], flush=True); continue
+    owned = [s for s in servers if s.get('server_owner') is True]
+    if not owned: raise RuntimeError('No owned servers returned; nothing verified')
+    for s in owned:
         sid = s['uuid']
         for label, action in [('renewal', check_and_renew), ('power', check_power)]:
             try: action(sid)
