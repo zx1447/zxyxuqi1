@@ -1,0 +1,51 @@
+name: Acore controlled unsuspend and renewal trial
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: acore-renew
+  cancel-in-progress: false
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - env:
+          ACORE_API_KEY: ${{ secrets.ACORE_API_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import json,os,time,urllib.request,urllib.error
+          base='https://dash.acorehosting.com';key=os.environ['ACORE_API_KEY'];H={'Authorization':'Bearer '+key,'Accept':'application/json','Content-Type':'application/json','User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36'};ext='/api/client/extensions/dev.sqidgeon.serverplans'
+          def call(path,method='GET',body=None):
+           req=urllib.request.Request(base+path,headers=H,method=method,data=json.dumps(body).encode() if body is not None else None)
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:return r.status,json.load(r)
+           except urllib.error.HTTPError as e:
+            try:return e.code,json.load(e)
+            except Exception:return e.code,{}
+          c,data=call('/api/client/servers');servers=((data.get('servers') or {}).get('data') or [])
+          srv=[s for s in servers if str(s.get('uuid','')).startswith('23a11fd8')]
+          if c!=200 or len(srv)!=1:raise RuntimeError('Expected server not found uniquely')
+          s=srv[0];uid=s['uuid'];print('INITIAL suspended',s.get('is_suspended'),'transferring',s.get('is_transferring'),flush=True)
+          if s.get('is_suspended') is not True or s.get('is_transferring') is not False:raise RuntimeError('Unexpected state; no restore')
+          c,d=call(ext+'/restore','POST',{'server':uid});print('UNSUSPEND/RESTORE HTTP',c,'restoring',d.get('restoring'),flush=True)
+          if c!=200 or d.get('restoring') is not True:raise RuntimeError('Restore not accepted; no further action')
+          for i in range(18):
+           time.sleep(10);c,d=call('/api/client/servers/'+uid);a=d.get('server') or {};print('RESTORE CHECK',10*(i+1),'suspended',a.get('is_suspended'),'transferring',a.get('is_transferring'),flush=True)
+           if c==200 and a.get('is_suspended') is False and a.get('is_transferring') is False:break
+          else:raise RuntimeError('Restore not confirmed complete')
+          try:
+           c,d=call(ext+'/renew','POST',{'server':uid});print('RENEW HTTP',c,'renewed',d.get('renewed'),'message',str(d.get('message') or d.get('error') or d.get('errors') or '')[:200],flush=True)
+           if c==200 and d.get('renewed') is True:print('RENEW ACCEPTED; no independently readable expiry',flush=True)
+          finally:
+           c,d=call('/api/client/servers/'+uid+'/resources');state=(d.get('resources') or {}).get('state');print('BEFORE POWER HTTP',c,'STATE',state,flush=True)
+           if c==200 and state in ('offline','stopped'):
+            c,d=call(ext+'/storage/start','POST',{'server':uid});print('START HTTP',c,'message',str(d.get('message') or d.get('error') or d.get('errors') or '')[:200],flush=True)
+            if c in (200,204):
+             for i in range(9):
+              time.sleep(10);c,d=call('/api/client/servers/'+uid+'/resources');st=(d.get('resources') or {}).get('state');print('POWER CHECK',10*(i+1),c,st,flush=True)
+              if st in ('running','starting'):break
+           elif c==200:print('NO START: not confirmed stopped',flush=True)
+           else:print('NO START: runtime status unavailable',flush=True)
+          PYCODE
