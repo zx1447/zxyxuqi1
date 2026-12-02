@@ -869,6 +869,18 @@ def main():
     can = fs.get("canRenew")
     exp_at = fs.get("activeUntil")
     expired = fs.get("isExpired")
+    try:
+        if not isinstance(secs, (int, float)) or isinstance(secs, bool) or not isinstance(can, bool):
+            raise ValueError("invalid secondsRemaining or canRenew")
+        parsed_expiry = datetime.fromisoformat(str(exp_at).replace("Z", "+00:00"))
+        if parsed_expiry.tzinfo is None:
+            raise ValueError("missing timezone")
+    except (ValueError, TypeError):
+        log("❌ 续期状态字段不完整；仍尝试检查运行状态")
+        if AUTO_START and PAT:
+            ok, note = ensure_started()
+            log(("状态核查: " if ok else "⚠️ 状态核查失败: ") + note)
+        return 3
     log(f"📊 {mask(str(fs.get('name') or '?'))} · 状态 {fs.get('status')}"
         f" · 剩余 {secs/3600:.2f}h · 到期 {cst(exp_at)}"
         f" · canRenew={can} · expired={expired}")
