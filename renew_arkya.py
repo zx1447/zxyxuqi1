@@ -150,6 +150,7 @@ def run(api):
     data = api.get('/api/resources')
     items = data.get('items')
     if not isinstance(items, list): raise RuntimeError('Resource list format changed')
+    print('RESOURCE INVENTORY', [(x.get('id'), x.get('isFree'), x.get('family'), x.get('rangeCode')) for x in items if isinstance(x, dict)], flush=True)
     targets = [x for x in items if isinstance(x, dict) and x.get('isFree') is True and x.get('family') == 'AGS']
     if not targets: raise RuntimeError('No free game server found; refusing to report success')
     errors = []
