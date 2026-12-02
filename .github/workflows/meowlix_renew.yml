@@ -23,7 +23,7 @@ jobs:
             cat /tmp/meowlix-tests.log
             exit 1
           fi
-          echo '8 simulated tests passed.'
+          echo '9 simulated tests passed.'
       - name: Check free renewal and server power
         env:
           MEOWLIX_API_KEY: ${{ secrets.MEOWLIX_API_KEY }}
