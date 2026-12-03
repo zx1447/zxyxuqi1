@@ -1,11 +1,12 @@
 name: NexCodea Renew
 
-# 每两小时检查；实际浏览器打开广告标签，按照站点流程操作并核对到期时间。
-# 不伪造广告检测，不自派发；单次任务上限 20 分钟。
-# GitHub 免费版 cron 会丢跑/延迟数小时：提高频率，保证 24h 缓冲不掉穿 12h 安全线。
+# 每小时检查；实际浏览器打开广告标签，按照站点流程操作并核对到期时间。
+# 不伪造广告检测，不自派发；单次任务上限 30 分钟（16 分钟广告预算）。
+# GitHub 免费版 cron 会丢跑/延迟数小时（实测每 workflow 每天约放行 1 格）：
+# 每小时排格子买彩票 + 单次尽量回填，目标 24h 不掉线。
 on:
   schedule:
-    - cron: '41 */2 * * *'
+    - cron: '41 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   renew:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
