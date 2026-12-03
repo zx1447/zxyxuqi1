@@ -135,9 +135,8 @@ def load_state():
 
 def save_state(api, extra=None):
     st = load_state()
-    tok = api.session_token()
-    if tok:
-        st["cookie"] = tok
+    # Never commit a live session cookie to the public repository.
+    st.pop("cookie", None)
     st["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     if extra:
         st.update(extra)
