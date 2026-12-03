@@ -27,6 +27,18 @@ class Panel:
             if u.hostname!='panel.pulsedmc.net':raise RuntimeError('unexpected host')
             if 'checkpoint' in u.path:raise RuntimeError('additional authentication required')
         except Exception as e:
+            try:
+                diagnostics=self.driver.execute_script('''
+                  const b=document.body?.innerText || '';
+                  const q=document.querySelector('[name="g-recaptcha-response"]');
+                  const frames=[...document.querySelectorAll('iframe[src*="recaptcha"]')];
+                  return {captcha_response_present:!!(q && q.value), recaptcha_frames:frames.length,
+                    visible_challenge:frames.some(f=>f.src.includes('/bframe') && f.getBoundingClientRect().width>10 && f.getBoundingClientRect().height>10),
+                    visible_credential_error:/invalid credentials|incorrect password|credentials do not match/i.test(b),
+                    visible_captcha_error:/captcha.*(failed|required|invalid)|verify.*captcha/i.test(b)};
+                ''')
+                print('LOGIN DIAGNOSTICS',json.dumps(diagnostics),flush=True)
+            except Exception: print('LOGIN DIAGNOSTICS unavailable',flush=True)
             raise RuntimeError('Login not completed at '+stage+' ('+type(e).__name__+')') from e
         print('LOGIN completed',flush=True)
 
