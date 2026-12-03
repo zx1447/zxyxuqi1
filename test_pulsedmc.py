@@ -16,7 +16,7 @@ class Tests(unittest.TestCase):
   with self.assertRaises(RuntimeError):p.process(f,lambda _:None)
   self.assertEqual(f.calls,0)
  def test_204_not_running(self):
-  f=Fake(['offline']+['offline']*25)
+  f=Fake(['offline']+['offline']*30)
   with self.assertRaises(RuntimeError):p.process(f,lambda _:None)
  def test_rejected(self):
   f=Fake(['offline'],422)
