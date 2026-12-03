@@ -32,24 +32,16 @@ jobs:
         with:
           ref: pulsedmc
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        if: steps.gate.outputs.due == 'true'
-        with:
-          python-version: '3.12'
-      - name: Install Selenium
-        if: steps.gate.outputs.due == 'true'
-        run: python -m pip install --quiet selenium==4.54.0
-      - name: Unit tests
+      - name: Unit tests (simulated)
         if: steps.gate.outputs.due == 'true'
         run: |
-          if ! python -m unittest -q test_pulsedmc.py > /tmp/pulsedmc-tests.log 2>&1; then
+          if ! python3 -m unittest -q test_pulsedmc.py > /tmp/pulsedmc-tests.log 2>&1; then
             cat /tmp/pulsedmc-tests.log
             exit 1
           fi
-          echo '6 simulated unit tests passed.' 
+          echo '6 simulated unit tests passed.'
       - name: Check server and start if offline
         if: steps.gate.outputs.due == 'true'
         env:
-          PULSEDMC_EMAIL: ${{ secrets.PULSEDMC_EMAIL }}
-          PULSEDMC_PASSWORD: ${{ secrets.PULSEDMC_PASSWORD }}
-        run: xvfb-run -a --server-args="-screen 0 1366x900x24" python pulsedmc.py
+          PULSEDMC_API_KEY: ${{ secrets.PULSEDMC_API_KEY }}
+        run: python3 pulsedmc.py
