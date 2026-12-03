@@ -21,7 +21,7 @@ jobs:
       - name: Checkout main branch
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: baltichost
           fetch-depth: 0
 
       - name: Install and Start Cloudflare WARP SOCKS5 Proxy
@@ -90,16 +90,16 @@ jobs:
           git commit -m "Update BalticHost session state [skip ci]"
           # 并发推送保护：变基到最新 main 后重试，冲突时采用本次运行生成的状态
           for i in 1 2 3 4; do
-            git fetch origin main
-            if git rebase origin/main; then
-              if git push origin HEAD:main; then
+            git fetch origin baltichost
+            if git rebase origin/baltichost; then
+              if git push origin HEAD:baltichost; then
                 echo "✅ BalticHost 状态已推送"; break
               fi
             else
               git checkout --theirs -- baltichost_state.json 2>/dev/null || true
               git add baltichost_state.json 2>/dev/null || true
               git rebase --continue 2>/dev/null || git rebase --skip 2>/dev/null || true
-              if git push origin HEAD:main 2>/dev/null; then
+              if git push origin HEAD:baltichost 2>/dev/null; then
                 echo "✅ BalticHost 状态已推送（冲突已解决）"; break
               fi
             fi

@@ -7,7 +7,7 @@ on:
     - cron: "0 0 * * *"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: siam-checkin-${{ github.ref_name || 'manual' }}
@@ -21,7 +21,7 @@ jobs:
       - name: Checkout Siam branch
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: siam
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -90,15 +90,4 @@ jobs:
           SIAM_CHECKIN_INTERVAL_SECONDS: "14"
         run: xvfb-run -a node renew_siam.js
 
-      - name: Save Siam state
-        if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add siam_state.json || true
-          if git diff --cached --quiet; then
-            echo "No Siam state change."
-            exit 0
-          fi
-          git commit -m "Update Siam state [skip ci]"
-          git push origin HEAD:main
+      # Paused; do not persist session cookies in this public repository.
