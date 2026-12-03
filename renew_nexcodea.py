@@ -16,6 +16,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
@@ -24,7 +25,7 @@ BASE = 'https://clientes.nexcodea.com'
 # The site permits a maximum of 24 hours. Reserve as much as possible while
 # leaving the advertised 30-minute grant available without overfilling.
 TARGET_SECONDS = 23 * 3600 + 30 * 60
-RUN_BUDGET_SECONDS = 12 * 60
+RUN_BUDGET_SECONDS = 16 * 60
 
 
 def log(message):
@@ -278,9 +279,11 @@ def main():
             raise RuntimeError(f'没有免费服务器；页面显示: {body_head[:150]!r}')
         log(f'免费服务器数量: {len(cards)}')
         # Round-robin across servers so the first server cannot consume the
-        # entire time budget while leaving later servers unchecked.
+        # entire time budget while leaving later servers unchecked. Each server
+        # may defer one timeout-induced retry to a later round.
         pending = {item[0]: item[1] for item in cards}
         latest = {item[0]: item[2] for item in cards}
+        retried = set()
         while pending and time.monotonic() < deadline:
             did_work = False
             delays = []
@@ -306,6 +309,15 @@ def main():
                         continue
                     latest[identifier] = view_one_ad(driver, identifier, name)
                     did_work = True
+                except TimeoutException as e:
+                    if identifier in retried:
+                        log(f'❌ [{name}] 超时且重试过一次，停止: {str(e)[:150]}')
+                        failed = True
+                        del pending[identifier]
+                        continue
+                    retried.add(identifier)
+                    did_work = True  # 保留该服务器到下一轮，预算允许时再试一次
+                    log(f'⚠️ [{name}] 超时（{str(e)[:90]}），本轮稍后重试一次')
                 except Exception as e:
                     log(f'❌ [{name}] 处理未完成: {type(e).__name__}: {str(e)[:180]}')
                     failed = True
