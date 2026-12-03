@@ -1,0 +1,50 @@
+name: PulsedMC 4-day server check
+on:
+  schedule:
+    - cron: '14 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pulsedmc-keepalive
+  cancel-in-progress: false
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Four-day UTC gate
+        id: gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime, os
+          today = datetime.datetime.now(datetime.timezone.utc).date()
+          anchor = datetime.date(2026, 12, 7)
+          due = os.environ['EVENT_NAME'] == 'workflow_dispatch' or (today >= anchor and (today-anchor).days % 4 == 0)
+          print('UTC date:', today, 'due:', due)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f: f.write('due=' + str(due).lower() + '\n')
+          PY
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.due == 'true'
+        with:
+          ref: pulsedmc
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.due == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install Selenium
+        if: steps.gate.outputs.due == 'true'
+        run: python -m pip install --quiet selenium==4.54.0
+      - name: Unit tests
+        if: steps.gate.outputs.due == 'true'
+        run: python -m unittest -q test_pulsedmc.py
+      - name: Check server and start if offline
+        if: steps.gate.outputs.due == 'true'
+        env:
+          PULSEDMC_EMAIL: ${{ secrets.PULSEDMC_EMAIL }}
+          PULSEDMC_PASSWORD: ${{ secrets.PULSEDMC_PASSWORD }}
+        run: xvfb-run -a --server-args="-screen 0 1366x900x24" python pulsedmc.py
