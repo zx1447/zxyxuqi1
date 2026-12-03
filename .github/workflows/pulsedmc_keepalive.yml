@@ -41,7 +41,12 @@ jobs:
         run: python -m pip install --quiet selenium==4.54.0
       - name: Unit tests
         if: steps.gate.outputs.due == 'true'
-        run: python -m unittest -q test_pulsedmc.py
+        run: |
+          if ! python -m unittest -q test_pulsedmc.py > /tmp/pulsedmc-tests.log 2>&1; then
+            cat /tmp/pulsedmc-tests.log
+            exit 1
+          fi
+          echo '6 simulated unit tests passed.' 
       - name: Check server and start if offline
         if: steps.gate.outputs.due == 'true'
         env:
