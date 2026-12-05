@@ -34,9 +34,19 @@ jobs:
                   v=s.get(key)
                   if isinstance(v,(str,int,float,bool)) or v is None: print('STATS',key,str(v)[:160])
               print('MODPACK KEYS',sorted((d.get('modpack') or {}).keys()) if isinstance(d.get('modpack'),dict) else [])
+              pr=d.get('problem');print('PROBLEM TYPE',type(pr).__name__)
+              if isinstance(pr,dict):
+                  print('PROBLEM KEYS',sorted(pr.keys()))
+                  for k in ('type','code','reason','message','title'):
+                      v=pr.get(k)
+                      if isinstance(v,(str,int,bool)):print('PROBLEM',k,re.sub(r'[^a-zA-Z0-9 _.,:!?-]','',str(v))[:160])
+              elif isinstance(pr,str):print('PROBLEM',re.sub(r'[^a-zA-Z0-9 _.,:!?-]','',pr)[:160])
+              for k in ('mem_limit_mb','heap_mb','expires_at'):print('RESOURCE',k,d.get(k))
+              for k in ('mem_used_mb','mem_cache_mb','disk_bytes','disk_limit_bytes','players_online','tps'):print('RESOURCE',k,s.get(k))
               req=urllib.request.Request(r.BASE+'/minecraft/panel?server=55',headers={'User-Agent':r.UA})
               with c.opener.open(req,timeout=20) as res:
                   print('PANEL',res.status,urllib.parse.urlparse(res.url).path);html=res.read().decode('utf8','replace')
+              print('JS ROUTE FRAGMENTS',sorted(set(re.findall(r'''[\"\'](/[^\"\'\s<>]{0,100}(?:console|logs?)[^\"\'\s<>]{0,80})[\"\']''',html,re.I)))[:50])
               for line in html.splitlines():
                   if re.search(r'(console|logs?)',line,re.I) and re.search(r'(api/minecraft|WebSocket|EventSource|fetch\()',line,re.I):
                       v=re.sub(r'[\x00-\x1f]',' ',line).strip()
