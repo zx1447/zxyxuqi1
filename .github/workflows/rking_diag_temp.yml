@@ -56,7 +56,14 @@ jobs:
                           if isinstance(v,str): text=v
                           elif isinstance(v,list):text='\n'.join(str(x) for x in v)
                           else:continue
-                          print('LOG FIELD',k,'chars',len(text))
+                          print('LOG FIELD',k,'chars',len(text),'type',type(v).__name__)
+                          if isinstance(v,list):
+                              print('LOG COUNT',len(v),'firsttype',type(v[0]).__name__ if v else 'none')
+                              if v and isinstance(v[0],dict):print('LOG ENTRY KEYS',sorted(v[0].keys()))
+                          lines=text.splitlines()
+                          tail='\n'.join(lines[-40:]);print('LOG TAIL LINE COUNT',min(40,len(lines)))
+                          for label,pat in {'TAIL_READY':r'\bDone \([0-9.]+s\)! For help','TAIL_STARTING':r'Starting minecraft server|starting org\.bukkit|loading libraries','TAIL_STOP':r'Stopping server|server stopped|shutdown|stopping the server','TAIL_ERROR':r'\bERROR\b|\bFATAL\b|\bException\b','TAIL_WARN':r'\bWARN\b','TAIL_DOWNLOAD':r'downloading|download|downloaded','TAIL_EULA':r'eula','TAIL_PROXY':r'proxy|velocity|bungee','TAIL_PLUGIN':r'loading plugin|enabling plugin|plugin.*error','TAIL_CONNECTION':r'connection|connecting|unable to connect'}.items():
+                              print('RECENT LOG',label,'count',len(re.findall(pat,tail,re.I)))
                           checks={'EULA':r'eula.{0,35}(?:agree|accept|false)|(?:agree|accept).{0,35}eula','OOM':r'outofmemory|out of memory|oom.?kill|heap space|cannot allocate memory','JAVA_VERSION':r'unsupportedclassversionerror|class file version|unsupported java','MISSING_JAR':r'unable to access jarfile|no such file|could not find or load main class','PORT_BIND':r'failed to bind|address already in use','CRASH':r'fatal exception|encountered an unexpected exception|crash report|server crashed','PERMISSION':r'permission denied','NETWORK':r'failed to download|connection timed out|unknownhostexception','MC_READY':r'\bDone \([0-9.]+s\)! For help'}
                           for label,pat in checks.items():print('LOG CHECK',label,bool(re.search(pat,text,re.I)))
               print('JS ROUTE FRAGMENTS',sorted(set(re.findall(r'''[\"\'](/[^\"\'\s<>]{0,100}(?:console|logs?)[^\"\'\s<>]{0,80})[\"\']''',html,re.I)))[:50])
