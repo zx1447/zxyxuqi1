@@ -46,6 +46,19 @@ jobs:
               req=urllib.request.Request(r.BASE+'/minecraft/panel?server=55',headers={'User-Agent':r.UA})
               with c.opener.open(req,timeout=20) as res:
                   print('PANEL',res.status,urllib.parse.urlparse(res.url).path);html=res.read().decode('utf8','replace')
+              for ep in ('/logs',):
+                  code,data=c.request('/api/minecraft/servers/55'+ep)
+                  print('LOG API',ep,'HTTP',code,'TYPE',type(data).__name__)
+                  if isinstance(data,dict):
+                      print('LOG API KEYS',sorted(data.keys()))
+                      for k in ('lines','logs','log','content','output'):
+                          v=data.get(k)
+                          if isinstance(v,str): text=v
+                          elif isinstance(v,list):text='\n'.join(str(x) for x in v)
+                          else:continue
+                          print('LOG FIELD',k,'chars',len(text))
+                          checks={'EULA':r'eula.{0,35}(?:agree|accept|false)|(?:agree|accept).{0,35}eula','OOM':r'outofmemory|out of memory|oom.?kill|heap space|cannot allocate memory','JAVA_VERSION':r'unsupportedclassversionerror|class file version|unsupported java','MISSING_JAR':r'unable to access jarfile|no such file|could not find or load main class','PORT_BIND':r'failed to bind|address already in use','CRASH':r'fatal exception|encountered an unexpected exception|crash report|server crashed','PERMISSION':r'permission denied','NETWORK':r'failed to download|connection timed out|unknownhostexception','MC_READY':r'\bDone \([0-9.]+s\)! For help'}
+                          for label,pat in checks.items():print('LOG CHECK',label,bool(re.search(pat,text,re.I)))
               print('JS ROUTE FRAGMENTS',sorted(set(re.findall(r'''[\"\'](/[^\"\'\s<>]{0,100}(?:console|logs?)[^\"\'\s<>]{0,80})[\"\']''',html,re.I)))[:50])
               for line in html.splitlines():
                   if re.search(r'(console|logs?)',line,re.I) and re.search(r'(api/minecraft|WebSocket|EventSource|fetch\()',line,re.I):
