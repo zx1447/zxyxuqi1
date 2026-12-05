@@ -1,0 +1,46 @@
+name: RKing temporary read-only diagnosis
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rking-server-55
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rking
+          persist-credentials: false
+      - name: Inspect only server 55 state and console interface
+        env:
+          RKING_USERNAME: ${{ secrets.RKING_USERNAME }}
+          RKING_PASSWORD: ${{ secrets.RKING_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,re,urllib.request,urllib.parse,json
+          import rking_keepalive as r
+          try:
+              c=r.Client();c.login(os.environ['RKING_USERNAME'],os.environ['RKING_PASSWORD']);d,s=c.snapshot()
+              print('DETAIL KEYS', sorted(d.keys()))
+              print('STATS KEYS', sorted(s.keys()))
+              for key in ('id','name','state','expired','disk_over','software','version','plan','ram','memory','last_error','error'):
+                  v=d.get(key)
+                  if isinstance(v,(str,int,float,bool)) or v is None: print('DETAIL',key,str(v)[:160])
+              for key in ('state','uptime_seconds','memory_bytes','cpu_percent','error'):
+                  v=s.get(key)
+                  if isinstance(v,(str,int,float,bool)) or v is None: print('STATS',key,str(v)[:160])
+              print('MODPACK KEYS',sorted((d.get('modpack') or {}).keys()) if isinstance(d.get('modpack'),dict) else [])
+              req=urllib.request.Request(r.BASE+'/minecraft/panel?server=55',headers={'User-Agent':r.UA})
+              with c.opener.open(req,timeout=20) as res:
+                  print('PANEL',res.status,urllib.parse.urlparse(res.url).path);html=res.read().decode('utf8','replace')
+              for line in html.splitlines():
+                  if re.search(r'(console|logs?)',line,re.I) and re.search(r'(api/minecraft|WebSocket|EventSource|fetch\()',line,re.I):
+                      v=re.sub(r'[\x00-\x1f]',' ',line).strip()
+                      if len(v)<400:print('CONSOLE INTERFACE',v)
+          except Exception as e:
+              print('DIAGNOSTIC FAILED',type(e).__name__);raise SystemExit(1)
+          PY
