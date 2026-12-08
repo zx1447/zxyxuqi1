@@ -39,6 +39,7 @@ jobs:
           BLINKY_USER: ${{ secrets.BLINKY_USER }}
           BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
           BALTIC_DISCORD_TOKEN: ${{ secrets.BALTIC_DISCORD_TOKEN }}
+          BASE_URL: 'https://blinky.baltichost.online'
           SERVER_ID: '04dd7781'
           HEADLESS: 'true'
         run: python3 renew.py
