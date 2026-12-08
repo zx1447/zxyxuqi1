@@ -46,10 +46,10 @@ class TestAcore(unittest.TestCase):
  def test_disagreement_does_not_start(self):
   with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'req') as req:
    self.assertFalse(a.ensure_running('id',False));req.assert_not_called()
- def test_unknown_expiry_still_checks_and_no_restore(self):
-  with patch.object(a,'get_details',return_value={}), patch.object(a,'ensure_running',return_value=True) as start,patch.object(a,'req',return_value=(422,{'error':'server is suspended'})) as req:
-   ok,row=a.inspect_server({'uuid':'1','is_suspended':True});self.assertFalse(ok);start.assert_called_once();req.assert_called_once();self.assertTrue(req.call_args.args[0].endswith('/renew'))
+ def test_unknown_expiry_still_checks_and_renew_then_restore(self):
+  with patch.object(a,'get_details',return_value={}), patch.object(a,'ensure_running',return_value=True) as start,patch.object(a,'req',side_effect=[(422,{'error':'server is suspended'}),(200,{})]) as req:
+   ok,row,pending=a.inspect_server({'uuid':'1','is_suspended':True});self.assertTrue(ok);self.assertTrue(pending);start.assert_called_once();self.assertTrue(req.call_args_list[0].args[0].endswith('/renew'));self.assertTrue(req.call_args_list[1].args[0].endswith('/restore'))
  def test_count_once(self):
-  with patch.object(a,'req',return_value=(200,{'servers':{'data':[{'uuid':'1'},{'uuid':'2'}]}})),patch.object(a,'inspect_server',side_effect=[(True,('1',)),(False,('2',))]):
+  with patch.object(a,'req',return_value=(200,{'servers':{'data':[{'uuid':'1'},{'uuid':'2'}]}})),patch.object(a,'inspect_server',side_effect=[(True,('1',),False),(False,('2',),False)]):
    ok,total,rows=a.pass_once();self.assertEqual((ok,total,len(rows)),(1,2,2))
 if __name__=='__main__': unittest.main()

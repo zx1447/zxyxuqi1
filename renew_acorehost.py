@@ -210,6 +210,9 @@ def renew_server(uuid, old_expiry):
     if code == 422 and 'renewal is available when less than 8 hours remain' in msg.lower():
         log('  ⏳ 面板报告未到续期窗口，跳过')
         return True, 'not_due'
+    if code == 422 and 'suspension' in msg.lower():
+        log('  ⏳ 站点要求先解除挂起（Unsuspend）再续期')
+        return False, 'blocked_suspended'
     if code != 200 or not isinstance(data,dict) or data.get('renewed') is not True:
         log(f'  ❌ 续期未确认: HTTP {code}, {msg[:150]}')
         return False, 'error'
@@ -230,7 +233,7 @@ def inspect_server(server):
     uuid = server.get('uuid')
     if not isinstance(uuid,str) or not uuid:
         log('❌ 服务器 ID 缺失')
-        return False, ('—',server.get('name','?'),'❌','缺 ID')
+        return False, ('—',server.get('name','?'),'❌','缺 ID'), False
     name=server.get('name','?');suspended=server.get('is_suspended') is True
     log(f'-- [{uuid[:8]}] {name} | suspended={suspended} --')
     old_expiry = expiry_from(get_details(uuid)) or expiry_from(server)
@@ -239,9 +242,19 @@ def inspect_server(server):
     except Exception as exc:
         log(f'  ❌ 续期检查异常: {type(exc).__name__}；仍继续检查启动')
         renew_ok, renew_state = False, 'error'
-    # restore 可改变计划到期；未能确认其具体语义，不用它绕过续期门槛。
+    pending = False
     if suspended:
-        log('  ⚠️ 服务器处于挂起状态；不盲目调用可能修改计划的 restore')
+        # 站点明确提示"等待挂起结束后点 Unsuspend 续期"；2026-12-02 实测 restore 可解除挂起。
+        log('  ⚠️ 服务器挂起：按站点提示调用 restore（Unsuspend）…')
+        try:
+            code, body = req(f'{EXT}/restore', method='POST', body={'server':uuid}, retries=1)
+            log(f'  restore HTTP {code} {errmsg(body)[:130]}')
+            pending = code in (200, 204)
+        except Exception as e:
+            log(f'  restore 异常: {type(e).__name__}；不重复发送')
+            pending = False
+        if pending:
+            time.sleep(20)
     latest = get_details(uuid)
     if isinstance(latest.get('is_suspended'), bool):
         suspended = latest['is_suspended']
@@ -251,7 +264,9 @@ def inspect_server(server):
         log(f'  ❌ 运行状态检查异常: {type(e).__name__}')
         state_ok = False
     ok = renew_ok and state_ok
-    return ok, (uuid[:8], name, '✅' if ok else '❌', f'续期={renew_state}, 非停止={state_ok}')
+    # 挂起 + restore 已受理 = 站点侧流程进行中（存储转移/窗口未到），本回合不判失败
+    row_ok = ok or pending
+    return row_ok, (uuid[:8], name, '✅' if row_ok else '❌', f'续期={renew_state}, 非停止={state_ok}, restore={pending}'), pending
 
 
 def pass_once():
@@ -273,8 +288,8 @@ def pass_once():
             results.append(inspect_server(server))
         except Exception as e:
             log(f'❌ 单服检查异常: {type(e).__name__}')
-            results.append((False,('—','—','❌','单服检查异常')))
-    return sum(bool(ok) for ok,_ in results),len(servers),[row for _,row in results]
+            results.append((False,('—','—','❌','单服检查异常'), False))
+    return sum(bool(ok) for ok,_,_ in results),len(servers),[row for _,row,_ in results]
 
 
 def main():
