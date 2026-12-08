@@ -1,0 +1,44 @@
+name: BalticHost Renew
+
+# BalticHost（blinky.baltichost.de，hostingmitherz 面板）。脚本在 baltichost 分支。
+# M.E.O.W 反爬盾 + Turnstile → SeleniumBase uc 真浏览器。
+# 登录：Discord OAuth 优先（BALTIC_DISCORD_TOKEN 注入 discord.com localStorage），
+# 回退账号密码（BLINKY_USER/BLINKY_PASS = tery_mc）。
+# 续期：到期前 7 天内窗口开放 #renewalForm；窗口外优雅跳过（exit 0）。
+
+on:
+  schedule:
+    - cron: '5 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: baltichost-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: baltichost
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装依赖
+        run: python -m pip install --quiet seleniumbase cryptography requests
+
+      - name: 登录 + 续期
+        env:
+          BLINKY_USER: ${{ secrets.BLINKY_USER }}
+          BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
+          BALTIC_DISCORD_TOKEN: ${{ secrets.BALTIC_DISCORD_TOKEN }}
+          SERVER_ID: '04dd7781'
+          HEADLESS: 'true'
+        run: python3 renew.py
