@@ -34,7 +34,41 @@ jobs:
       - name: 安装依赖
         run: python -m pip install --quiet seleniumbase cryptography requests
 
-      - name: Cloudflare WARP SOCKS5 代理（runner IP 会被面板封 ip_banned，2026-12-08 实测）
+      - name: 德国家宽 xray 代理（用户指定，优先于 WARP）
+        env:
+          BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
+          BLINKY_SUBSCRIPTION_URL: ${{ secrets.BLINKY_SUBSCRIPTION_URL }}
+          AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
+        run: |
+          export PROXY_SOURCES="$BLINKY_VLESS_URL,$BLINKY_SUBSCRIPTION_URL,$AFK_SUBSCRIPTION_URL"
+          export PROXY_PICK='DE|Germany|德国|Frankfurt|Nuremberg|Hetzner'
+          export PROXY_PORT=17892
+          export PROXY_OUT=/tmp/home-proxy.json
+          if ! python3 proxy_builder.py; then
+            echo "::warning::家宽节点解析失败，降级 WARP"
+            echo "HOME_PROXY=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c -
+          unzip -qo /tmp/xray.zip xray -d /tmp/xray && chmod +x /tmp/xray/xray
+          /tmp/xray/xray run -test -config /tmp/home-proxy.json >/dev/null
+          nohup /tmp/xray/xray run -config /tmp/home-proxy.json >/tmp/xray.log 2>&1 &
+          ok=0
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 8 -x http://127.0.0.1:17892 https://www.cloudflare.com/cdn-cgi/trace >/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" = "1" ]; then
+            echo "HOME_PROXY=socks5://127.0.0.1:17893" >> "$GITHUB_ENV"
+            echo "家宽代理连通 ✓"
+          else
+            echo "::warning::家宽代理未连通，降级 WARP"
+            echo "HOME_PROXY=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cloudflare WARP SOCKS5 代理（家宽失败时兜底；runner IP 会被面板封 ip_banned）
+        if: env.HOME_PROXY == ''
         run: |
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ noble main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
@@ -82,5 +116,5 @@ jobs:
           BASE_URL: 'https://blinky.baltichost.online'
           SERVER_ID: '04dd7781'
           HEADLESS: 'true'
-          PROXY_SERVER: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40001' || '' }}
+          PROXY_SERVER: ${{ env.HOME_PROXY != '' && env.HOME_PROXY || (env.WARP_OK == '1' && 'socks5://127.0.0.1:40001' || '') }}
         run: python3 renew.py
