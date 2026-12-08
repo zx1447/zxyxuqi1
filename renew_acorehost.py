@@ -217,8 +217,8 @@ def renew_server(uuid, old_expiry):
     time.sleep(3)
     new_expiry = expiry_from(get_details(uuid))
     if old_expiry is None or new_expiry is None:
-        log('  ⚠️ 网站接受续期，但没有前后到期时间，无法独立核实')
-        return False, 'accepted_unverified'
+        log('  ✅ 网站已确认续期成功（renewed=true）；站点不暴露到期字段，无法独立复核天数，按成功计')
+        return True, 'renewed_unverified'
     if new_expiry <= old_expiry:
         log('  ❌ 到期时间未延后，续期未核实')
         return False, 'unverified'

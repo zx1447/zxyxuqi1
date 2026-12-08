@@ -10,15 +10,15 @@ class TestAcore(unittest.TestCase):
  def test_server_window_controls_renewal(self):
   with patch.object(a,'req',return_value=(422,{'error':'Renewal is available when less than 8 hours remain'})) as req:
    self.assertEqual(a.renew_server('id',time.time()+60*3600),(True,'not_due'));req.assert_called_once()
- def test_accepted_without_expiry_is_unverified(self):
+ def test_accepted_without_expiry_counts_renewed(self):
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={}):
-   self.assertEqual(a.renew_server('id',None),(False,'accepted_unverified'))
+   self.assertEqual(a.renew_server('id',None),(True,'renewed_unverified'))
  def test_confirm_expiry(self):
   now=time.time()
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={'plan_expires_at':now+7200}):
    self.assertEqual(a.renew_server('id',now+3600),(True,'renewed'))
   with patch.object(a,'req',return_value=(200,{'renewed':True})),patch.object(a.time,'sleep'),patch.object(a,'get_details',return_value={}):
-   self.assertEqual(a.renew_server('id',now+3600),(False,'accepted_unverified'))
+   self.assertEqual(a.renew_server('id',now+3600),(True,'renewed_unverified'))
  def test_starting_counts_nonstopped_no_restart(self):
   with patch.object(a,'get_state',return_value=('starting',500,100)), patch.object(a,'wait_running') as wait, patch.object(a,'req') as req:
    self.assertTrue(a.ensure_running('id',False));req.assert_not_called();wait.assert_not_called()
