@@ -1,0 +1,25 @@
+name: Arkya read-only status probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: arkya
+          persist-credentials: false
+      - name: Read resource status only
+        env:
+          ARKYA_API_KEY: ${{ secrets.ARKYA_API_KEY }}
+        run: |
+          python3 -m pip install --quiet requests
+          python3 - <<'PYCODE'
+          import os
+          from renew_arkya import Arkya, report
+          api=Arkya(os.environ['ARKYA_API_KEY'])
+          d=api.resource('ef0897ab-919d-4f82-ad72-a178d5aaa6e7')
+          report(d)
+          PYCODE
