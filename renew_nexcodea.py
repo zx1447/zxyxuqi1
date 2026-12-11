@@ -25,7 +25,7 @@ BASE = 'https://clientes.nexcodea.com'
 # The site permits a maximum of 24 hours. Reserve as much as possible while
 # leaving the advertised 30-minute grant available without overfilling.
 TARGET_SECONDS = 23 * 3600 + 30 * 60
-RUN_BUDGET_SECONDS = 16 * 60
+RUN_BUDGET_SECONDS = 11 * 60  # reserve time for the separate panel power check
 
 
 def log(message):
@@ -336,8 +336,8 @@ def main():
             else:
                 log(f'❌ [{name}] 本轮预算结束且剩余少于 12 小时，需关注')
                 failed = True
-        if not check_services(driver, names):
-            failed = True
+        # The workflow checks actual panel power separately, even if renewal fails.
+        log('NICE 运行状态由独立面板 API 步骤检查')
         return 2 if failed else 0
     except Exception as e:
         log(f'❌ 登录或检查失败: {type(e).__name__}: {str(e)[:150]}')
