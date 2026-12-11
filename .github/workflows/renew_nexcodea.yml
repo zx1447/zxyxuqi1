@@ -1,12 +1,10 @@
 name: NexCodea Renew
 
-# 每小时检查；实际浏览器打开广告标签，按照站点流程操作并核对到期时间。
-# 不伪造广告检测，不自派发；单次任务上限 30 分钟（16 分钟广告预算）。
-# GitHub 免费版 cron 会丢跑/延迟数小时（实测每 workflow 每天约放行 1 格）：
-# 每小时排格子买彩票 + 单次尽量回填，目标 24h 不掉线。
+# Real browser visits the site's ad flow and verifies expiry; no self-dispatch.
+# Separate panel step runs even when renewal fails, and only starts NICE if offline.
 on:
   schedule:
-    - cron: '41 * * * *'
+    - cron: '41 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,20 +17,29 @@ concurrency:
 jobs:
   renew:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           ref: nexcodea
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: python -m pip install --quiet selenium==4.54.0
+        id: deps
+        run: python -m pip install --quiet selenium==4.54.0 requests==2.32.5
       - name: Unit tests
-        run: python -m unittest -v test_renew_nexcodea
+        run: python -m unittest -v test_renew_nexcodea test_nexcodea_power
       - name: Real browser renewal
         env:
           NEXCODEA_USERNAME: ${{ secrets.NEXCODEA_USERNAME }}
           NEXCODEA_PASSWORD: ${{ secrets.NEXCODEA_PASSWORD }}
         run: xvfb-run -a --server-args="-screen 0 1366x900x24" python renew_nexcodea.py
+      - name: Check and safely start NICE
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.deps.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          NEXCODEA_PANEL_API_KEY: ${{ secrets.NEXCODEA_PANEL_API_KEY }}
+        run: python nexcodea_power.py
