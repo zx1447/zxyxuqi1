@@ -10,12 +10,15 @@ workflow 在 main 分支 `.github/workflows/renew_megapanel.yml`。
 - **无冷却**：真实接口没有 cooldown 字段（2026-12-12 已登录 session 只读实测）。
   `limits.max_days` = 7 天上限减剩余时长的整数部分：剩余约 6.08 天时
   `max_days=0`、`renew_until=null`，此时 `can.renew=true` 但窗口未开。
-- **节奏：每过 4 天续一次**。脚本仅当剩余 `remaining_seconds <= 3 天`
-  （满 7 天后已过 4 天）且 `can.renew` 且 `max_days >= 1` 时才
-  `POST renew` 续 `min(7, max_days)` 天续满，续后核实到期时间后移；
-  剩余 >3 天打 ⏳ 跳过并注明预计续期时间（到期往前 3 天），
-  `max_days < 1` 同样跳过，均不算失败。
-- workflow 每天一次跑一次（cron `29 3 * * *` UTC，错峰），
+- **节奏：每 4 天检查一次，查到可续就补满**。4 天才查一次不能再设
+  「剩余 <=3 天才续」门槛（查时剩余 3.1 天跳过、下次查已过期），所以
+  脚本每次检查只要 `can.renew` 且 `max_days >= 1` 就 `POST renew` 续
+  `min(7, max_days)` 天补满到接近 7 天上限，续后核实到期时间后移；
+  `max_days < 1`（窗口未开）打 ⏳ 跳过等下次检查，不算失败。最坏情况
+  查时剩余刚过 6 天、`max_days=0` 跳过，4 天后剩余约 2 天时续满，
+  仍有约 2 天缓冲。
+- workflow 每 4 天跑一次（cron `29 3 */4 * *` UTC，上海 11:29，错峰；
+  注意 day-of-month `*/4` 跨月间隔为 2-4 天，不是严格每 4 天），
   也可在 Actions 页手动 `workflow_dispatch`。
 - 退出码：全部通过（含窗口未开跳过）为 0，否则 2。
   结尾汇总「📊 单服综合通过 x/y」。
@@ -73,8 +76,9 @@ workflow 未注入时用默认值。
 python3 -m unittest -q test_renew_megapanel.py
 ```
 
-覆盖：真实 data 包裹 JSON 形状解析、剩余约 6 天按 4 天节奏跳过、
-剩余 2.9 天续 4 天、max_days=0 跳过、无包裹旧形状兼容、
+覆盖：真实 data 包裹 JSON 形状解析、剩余约 6.08 天 max_days=0 跳过、
+剩余 2.9 天续 4 天、剩余 5.5 天 max_days=1 续 1 天（查到可续就补满）、
+max_days=0 跳过、无包裹旧形状兼容、
 续期成功核实到期后移、续期天数上限 7、已接受未核实不算失败、
 deleting 跳过、key 401 切 session、bot-check PoW 求解、
 登录字段重试、凭据缺失报错。

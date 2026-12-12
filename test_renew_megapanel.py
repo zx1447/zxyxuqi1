@@ -193,6 +193,19 @@ class TestRealShapeAndRhythm(unittest.TestCase):
         renew_call = [c for c in t.calls if c["path"] == RENEW][0]
         self.assertEqual(renew_call["body"]["days"], 4)
 
+    def test_remaining_5_5_days_max_days_1_renews_1(self):
+        # 4 天检查一次：查到可续就补满，不设剩余<=3天门槛
+        t = FakeTransport()
+        t.add("GET", OVERVIEW, (200, {}, overview_payload(
+            [entry(remaining=int(5.5 * 86400))])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(
+            max_days=1, remaining=int(5.5 * 86400))))
+        t.add("POST", RENEW, (200, {}, {"data": {"record": {
+            "expires_at": "2026-12-19T07:19:57Z"}}}))
+        self.assertEqual(make(t, api_key="k").run(), 0)
+        renew_call = [c for c in t.calls if c["path"] == RENEW][0]
+        self.assertEqual(renew_call["body"]["days"], 1)
+
     def test_max_days_zero_with_low_remaining_skips(self):
         t = FakeTransport()
         t.add("GET", OVERVIEW, (200, {}, overview_payload(

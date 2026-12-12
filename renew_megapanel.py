@@ -5,8 +5,12 @@
 limits.max_days = 7 天上限减剩余时长的整数部分，剩余约 6.08 天时 max_days=0，
 renew_until=null，can.renew=true 但 max_days=0 即窗口未开。响应有 data 包裹层
 （data.servers / data.record / data.limits / data.can），解析兼容无包裹旧形状。
-节奏：每过 4 天续一次——仅当剩余 <=3 天（满 7 天后已过 4 天）且 can.renew
-且 max_days>=1 时才续 min(7,max_days) 天续满；剩余 >3 天或窗口未开跳过不算失败。
+节奏：workflow 每 4 天检查一次（cron 29 3 */4 * * UTC；day-of-month */4
+跨月间隔 2-4 天）。4 天才查一次不能再设「剩余 <=3 天才续」门槛——查时
+剩余 3.1 天跳过、下次查已过期——所以每次检查只要 can.renew 且 max_days>=1
+就续 min(7,max_days) 天补满到接近 7 天上限；max_days<1（窗口未开）跳过
+不算失败。这样最坏情况查时剩余刚过 6 天、max_days=0 跳过，4 天后剩余
+约 2 天时续满，仍有约 2 天缓冲。
 鉴权两条路线：API key（Bearer）优先，overview 返回 401/403 时自动切邮箱密码
 session 路线（bot-check PoW + XSRF）。凭据只从 Actions Secrets 环境变量读，
 绝不打印凭据、cookie 或 key。退出码：全部通过 0，否则 2。
@@ -21,10 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timedelta, timezone
-
-# 每过 4 天续一次：满 7 天后剩余 <=3 天才续
-RENEW_WHEN_REMAINING_SECONDS = 3 * 86400
+from datetime import datetime, timezone
 
 BASE = os.environ.get("MEGAPANEL_BASE", "https://megapanel.cloud").rstrip("/")
 API_KEY = os.environ.get("MEGAPANEL_API_KEY", "").strip().strip("'\"").strip()
@@ -331,22 +332,15 @@ class MegaPanel:
         if remaining is None and expires is not None:
             remaining = (expires - datetime.now(timezone.utc)).total_seconds()
 
-        # 节奏：每过 4 天续一次，剩余 >3 天不续
-        if remaining is not None and remaining > RENEW_WHEN_REMAINING_SECONDS:
-            when = ""
-            if expires is not None:
-                renew_at = expires - timedelta(days=3)
-                stamp = renew_at.astimezone(timezone.utc).strftime(
-                    "%Y-%m-%dT%H:%M:%SZ")
-                when = f"，预计 {stamp} 后续期"
-            log(f"⏳ {label} 剩余 {remaining / 86400:.2f} 天 >3 天，"
-                f"按每过 4 天续一次节奏跳过，当前到期 {expires_text}{when}")
-            return True
+        # 节奏：每 4 天检查一次，查到可续就补满（不设剩余天数门槛，
+        # 否则查时剩余 3.1 天跳过、下次查已过期）
         if max_days is None or max_days < 1:
             renew_until = limits.get("renew_until")
             extra = f"，renew_until={renew_until}" if renew_until else ""
-            log(f"⏳ {label} 续期窗口未开（max_days={max_days}），"
-                f"当前到期 {expires_text}{extra}，跳过")
+            left = (f"，剩余 {remaining / 86400:.2f} 天"
+                    if remaining is not None else "")
+            log(f"⏳ {label} 续期窗口未开（max_days={max_days}）{left}，"
+                f"当前到期 {expires_text}{extra}，跳过等下次 4 天检查")
             return True
         if can_renew is False:
             log(f"⚠️ {label} can.renew=false（max_days={max_days}），"
