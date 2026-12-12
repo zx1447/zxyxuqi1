@@ -14,17 +14,38 @@ DETAIL = rm.EXT + "/servers/abc123"
 RENEW = DETAIL + "/renew"
 
 
-def entry(expires="2026-12-18T15:19:00+08:00", **kw):
+def entry(expires="2026-12-18T07:19:57Z", remaining=525485, **kw):
+    # 真实 overview 单服形状（2026-12-12 实测，脱敏）
     e = {
-        "server_uuid": "11111111-2222-3333-4444-555555555555",
-        "server": {"identifier": "abc123", "name": "mike"},
+        "server_name": "mike",
+        "source": "free",
         "expires_at": expires,
-        "can_renew": True,
-        "billing": {},
+        "remaining_seconds": remaining,
         "deleting": False,
+        "server": {"identifier": "abc123", "name": "mike"},
+        "can_renew": True,
     }
     e.update(kw)
     return e
+
+
+def overview_payload(servers):
+    return {"data": {"servers": servers, "expiring_seconds": 259200}}
+
+
+def detail_payload(max_days=0, remaining=525480, can_renew=True,
+                   expires="2026-12-18T07:19:57Z", renew_until=None):
+    # 真实计费详情形状（data 包裹）
+    return {"data": {
+        "server": {"identifier": "abc123", "name": "mike"},
+        "record": {"source": "free", "expires_at": expires,
+                   "remaining_seconds": remaining},
+        "price": {"daily_total": 0},
+        "limits": {"max_days": max_days, "max_runtime_days": 7,
+                   "renew_until": renew_until,
+                   "auto_renew_min_days": 1, "auto_renew_max_days": 10},
+        "can": {"renew": can_renew},
+    }}
 
 
 class FakeTransport:
@@ -106,29 +127,17 @@ class TestBotCheck(unittest.TestCase):
 class TestRenewFlow(unittest.TestCase):
     def test_max_days_below_one_skips(self):
         t = FakeTransport()
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 0, "max_runtime_days": 7,
-                       "renew_until": "2026-12-18T15:19:00+08:00"},
-            "can": {"renew": False},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00",
-                       "source": "free"},
-        }))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=0, can_renew=False, renew_until="2026-12-18T07:19:57Z")))
         client = make(t, api_key="test-key")
         self.assertEqual(client.run(), 0)
         self.assertNotIn(("POST", RENEW), t.paths())
 
     def test_renew_success_expiry_moves(self):
         t = FakeTransport()
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 5, "max_runtime_days": 7},
-            "can": {"renew": True},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
-        t.add("POST", RENEW, (200, {}, {
-            "record": {"expires_at": "2026-12-23T15:19:00+08:00"},
-        }))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=5, remaining=2*86400)))
+        t.add("POST", RENEW, (200, {}, {"data": {"record": {"expires_at": "2026-12-23T07:19:57Z"}}}))
         client = make(t, api_key="test-key")
         self.assertEqual(client.run(), 0)
         renew_call = [c for c in t.calls if c["path"] == RENEW][0]
@@ -140,40 +149,69 @@ class TestRenewFlow(unittest.TestCase):
 
     def test_renew_days_capped_at_seven(self):
         t = FakeTransport()
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 30}, "can": {"renew": True},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
-        t.add("POST", RENEW, (200, {}, {
-            "record": {"expires_at": "2026-12-25T15:19:00+08:00"},
-        }))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=30, remaining=86400)))
+        t.add("POST", RENEW, (200, {}, {"data": {"record": {"expires_at": "2026-12-25T07:19:57Z"}}}))
         self.assertEqual(make(t, api_key="k").run(), 0)
         renew_call = [c for c in t.calls if c["path"] == RENEW][0]
         self.assertEqual(renew_call["body"]["days"], 7)
 
     def test_renew_accepted_but_unverified_not_failure(self):
         t = FakeTransport()
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 3}, "can": {"renew": True},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
-        t.add("POST", RENEW, (200, {}, {"record": {}}))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=3, remaining=2*86400)))
+        t.add("POST", RENEW, (200, {}, {"data": {"record": {}}}))
         self.assertEqual(make(t, api_key="k").run(), 0)
 
     def test_deleting_server_skipped(self):
         t = FakeTransport()
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [
-            entry(deleting=True), entry(),
-        ]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 0}, "can": {"renew": False},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry(deleting=True), entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=0, can_renew=False)))
         self.assertEqual(make(t, api_key="k").run(), 0)
         detail_calls = [c for c in t.calls if c["path"] == DETAIL]
         self.assertEqual(len(detail_calls), 1)
+
+
+class TestRealShapeAndRhythm(unittest.TestCase):
+    def test_remaining_six_days_skips_no_renew(self):
+        # 真实实测：剩余约 6.08 天，max_days=0，can.renew=true
+        t = FakeTransport()
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=0)))
+        self.assertEqual(make(t, api_key="k").run(), 0)
+        self.assertNotIn(("POST", RENEW), t.paths())
+
+    def test_remaining_2_9_days_renews_4(self):
+        t = FakeTransport()
+        t.add("GET", OVERVIEW, (200, {}, overview_payload(
+            [entry(remaining=int(2.9 * 86400))])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(
+            max_days=4, remaining=int(2.9 * 86400))))
+        t.add("POST", RENEW, (200, {}, {"data": {"record": {
+            "expires_at": "2026-12-22T07:19:57Z"}}}))
+        self.assertEqual(make(t, api_key="k").run(), 0)
+        renew_call = [c for c in t.calls if c["path"] == RENEW][0]
+        self.assertEqual(renew_call["body"]["days"], 4)
+
+    def test_max_days_zero_with_low_remaining_skips(self):
+        t = FakeTransport()
+        t.add("GET", OVERVIEW, (200, {}, overview_payload(
+            [entry(remaining=2 * 86400)])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(
+            max_days=0, remaining=2 * 86400)))
+        self.assertEqual(make(t, api_key="k").run(), 0)
+        self.assertNotIn(("POST", RENEW), t.paths())
+
+    def test_unwrapped_old_shape_still_parses(self):
+        t = FakeTransport()
+        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
+        t.add("GET", DETAIL, (200, {}, {
+            "limits": {"max_days": 0}, "can": {"renew": True},
+            "record": {"expires_at": "2026-12-18T07:19:57Z",
+                       "remaining_seconds": 525480},
+        }))
+        self.assertEqual(make(t, api_key="k").run(), 0)
+        self.assertNotIn(("POST", RENEW), t.paths())
 
 
 class TestAuth(unittest.TestCase):
@@ -181,12 +219,9 @@ class TestAuth(unittest.TestCase):
         t = FakeTransport()
         t.add("GET", OVERVIEW,
               (401, {}, {"message": "Unauthenticated."}),
-              (200, {}, {"servers": [entry()]}))
+              (200, {}, overview_payload([entry()])))
         add_login_ok(t)
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 0}, "can": {"renew": False},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=0, can_renew=False)))
         client = make(t, api_key="bad-key", email="a@example.com",
                       password="pw")
         self.assertEqual(client.run(), 0)
@@ -208,11 +243,8 @@ class TestAuth(unittest.TestCase):
             (422, {}, {"errors": {"user": ["The user field is required."]}}),
             (200, {}, {"data": {"complete": True}}),
         ])
-        t.add("GET", OVERVIEW, (200, {}, {"servers": [entry()]}))
-        t.add("GET", DETAIL, (200, {}, {
-            "limits": {"max_days": 0}, "can": {"renew": False},
-            "record": {"expires_at": "2026-12-18T15:19:00+08:00"},
-        }))
+        t.add("GET", OVERVIEW, (200, {}, overview_payload([entry()])))
+        t.add("GET", DETAIL, (200, {}, detail_payload(max_days=0, can_renew=False)))
         client = make(t, email="a@example.com", password="pw")
         self.assertEqual(client.run(), 0)
         login_calls = [c for c in t.calls

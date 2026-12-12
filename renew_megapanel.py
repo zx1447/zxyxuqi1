@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""MegaPanel 免费服自动续期：overview 遍历 + 计费详情窗口判定 + renew 核实。
+"""MegaPanel 免费服自动续期：overview 遍历 + 计费详情判定 + renew 核实。
 
-规则（2026-12-12 公开 bundle 实证）：免费服 max_runtime_days=7，续期窗口由
-服务端 limits.max_days 决定，max_days<1 时不可续（窗口未开），跳过不算失败。
+规则（2026-12-12 真实接口实测）：免费服 max_runtime_days=7，无冷却字段；
+limits.max_days = 7 天上限减剩余时长的整数部分，剩余约 6.08 天时 max_days=0，
+renew_until=null，can.renew=true 但 max_days=0 即窗口未开。响应有 data 包裹层
+（data.servers / data.record / data.limits / data.can），解析兼容无包裹旧形状。
+节奏：每过 4 天续一次——仅当剩余 <=3 天（满 7 天后已过 4 天）且 can.renew
+且 max_days>=1 时才续 min(7,max_days) 天续满；剩余 >3 天或窗口未开跳过不算失败。
 鉴权两条路线：API key（Bearer）优先，overview 返回 401/403 时自动切邮箱密码
 session 路线（bot-check PoW + XSRF）。凭据只从 Actions Secrets 环境变量读，
 绝不打印凭据、cookie 或 key。退出码：全部通过 0，否则 2。
@@ -17,7 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+# 每过 4 天续一次：满 7 天后剩余 <=3 天才续
+RENEW_WHEN_REMAINING_SECONDS = 3 * 86400
 
 BASE = os.environ.get("MEGAPANEL_BASE", "https://megapanel.cloud").rstrip("/")
 API_KEY = os.environ.get("MEGAPANEL_API_KEY", "").strip().strip("'\"").strip()
@@ -67,6 +74,13 @@ def parse_dt(value):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def unwrap(data):
+    """真实响应有 data 包裹层；兼容无包裹的旧形状。"""
+    if isinstance(data, dict) and isinstance(data.get("data"), dict):
+        return data["data"]
+    return data if isinstance(data, dict) else {}
 
 
 def errmsg(data):
@@ -281,7 +295,8 @@ class MegaPanel:
         server = server if isinstance(server, dict) else {}
         identifier = (server.get("identifier") or entry.get("identifier")
                       or entry.get("server_uuid") or server.get("uuid") or "")
-        name = server.get("name") or entry.get("name") or identifier
+        name = (entry.get("server_name") or server.get("name")
+                or entry.get("name") or identifier)
         label = f"{name} ({identifier})"
         if entry.get("deleting"):
             log(f"⏳ {label} 正在删除，跳过")
@@ -294,6 +309,7 @@ class MegaPanel:
         if status != 200 or not isinstance(detail, dict):
             log(f"❌ {label} 计费详情失败 HTTP {status}: {errmsg(detail)}")
             return False
+        detail = unwrap(detail)
         limits = detail.get("limits") if isinstance(detail.get("limits"), dict) else {}
         can = detail.get("can") if isinstance(detail.get("can"), dict) else {}
         record = detail.get("record") if isinstance(detail.get("record"), dict) else {}
@@ -306,7 +322,26 @@ class MegaPanel:
         expires_raw = record.get("expires_at") or entry.get("expires_at")
         expires = parse_dt(expires_raw)
         expires_text = expires_raw or "未知"
+        remaining = record.get("remaining_seconds",
+                               entry.get("remaining_seconds"))
+        try:
+            remaining = float(remaining) if remaining is not None else None
+        except (TypeError, ValueError):
+            remaining = None
+        if remaining is None and expires is not None:
+            remaining = (expires - datetime.now(timezone.utc)).total_seconds()
 
+        # 节奏：每过 4 天续一次，剩余 >3 天不续
+        if remaining is not None and remaining > RENEW_WHEN_REMAINING_SECONDS:
+            when = ""
+            if expires is not None:
+                renew_at = expires - timedelta(days=3)
+                stamp = renew_at.astimezone(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ")
+                when = f"，预计 {stamp} 后续期"
+            log(f"⏳ {label} 剩余 {remaining / 86400:.2f} 天 >3 天，"
+                f"按每过 4 天续一次节奏跳过，当前到期 {expires_text}{when}")
+            return True
         if max_days is None or max_days < 1:
             renew_until = limits.get("renew_until")
             extra = f"，renew_until={renew_until}" if renew_until else ""
@@ -327,6 +362,7 @@ class MegaPanel:
         if status not in (200, 201):
             log(f"❌ {label} 续期失败 HTTP {status}: {errmsg(data)}")
             return False
+        data = unwrap(data)
         new_record = data.get("record") if isinstance(data, dict) else None
         new_raw = new_record.get("expires_at") if isinstance(new_record, dict) else None
         new_expires = parse_dt(new_raw)
@@ -355,7 +391,8 @@ class MegaPanel:
             return 2
         servers = []
         if isinstance(data, dict):
-            raw = data.get("servers")
+            inner = unwrap(data)
+            raw = inner.get("servers")
             if isinstance(raw, list):
                 servers = raw
             elif isinstance(data.get("data"), list):
