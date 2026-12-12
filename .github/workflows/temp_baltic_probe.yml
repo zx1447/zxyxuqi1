@@ -1,0 +1,50 @@
+name: BalticHost direct login read-only check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser dependencies
+        run: python -m pip install --quiet seleniumbase requests
+      - name: Read-only direct login and service check
+        env:
+          BALTIC_DISCORD_TOKEN: ${{ secrets.BALTIC_DISCORD_TOKEN }}
+        run: |
+          python - <<'PYCODE'
+          import os,time,json,urllib.parse,requests
+          from seleniumbase import SB
+          BASE='https://blinky.baltichost.online'; SID='04dd7781'
+          with SB(uc=True,headless=True,xvfb=True) as sb:
+           sb.open(BASE+'/auth/login/');time.sleep(5)
+           print('LOGIN_PAGE',urllib.parse.urlsplit(sb.get_current_url()).hostname,'title',sb.get_title()[:80],flush=True)
+           if not sb.is_element_present('#discordBtn'):raise RuntimeError('Discord login button not present')
+           sb.js_click('#discordBtn');time.sleep(7)
+           u=urllib.parse.urlsplit(sb.get_current_url());print('OAUTH_LANDING',u.hostname,u.path,'title',sb.get_title()[:80],flush=True)
+           if u.hostname!='discord.com':raise RuntimeError('Site did not redirect to Discord OAuth')
+           q=urllib.parse.parse_qs(u.query)
+           if u.path=='/login' and q.get('redirect_to'):
+            u=urllib.parse.urlsplit(urllib.parse.urljoin('https://discord.com',q['redirect_to'][0]));q=urllib.parse.parse_qs(u.query)
+           if u.hostname!='discord.com' or u.path!='/oauth2/authorize':raise RuntimeError('Unexpected Discord authorization URL')
+           scopes=set(q.get('scope',[''])[0].split());redirect=urllib.parse.urlsplit(q.get('redirect_uri',[''])[0])
+           print('OAUTH_SCOPE',sorted(scopes),'redirect host',redirect.hostname,flush=True)
+           if scopes!={'identify'} or redirect.hostname!='blinky.baltichost.online':raise RuntimeError('Unexpected OAuth permissions or callback host')
+           auth='https://discord.com/api/v9/oauth2/authorize?'+u.query
+           r=requests.post(auth,json={'permissions':'0','authorize':True,'integration_type':0,'guild_id':None,'channel_id':None,'captcha_key':None},headers={'Authorization':os.environ['BALTIC_DISCORD_TOKEN'],'User-Agent':'Mozilla/5.0'},timeout=25)
+           print('DISCORD_AUTH_HTTP',r.status_code,flush=True)
+           if r.status_code!=200:raise RuntimeError('Discord authorization failed')
+           loc=r.json().get('location');v=urllib.parse.urlsplit(loc or '')
+           if v.scheme!='https' or v.hostname!='blinky.baltichost.online':raise RuntimeError('Unexpected callback location')
+           sb.open(loc);time.sleep(6)
+           print('CALLBACK_PATH',urllib.parse.urlsplit(sb.get_current_url()).path,flush=True)
+           sb.open(BASE+'/manage/server/'+SID+'/renewal');time.sleep(6)
+           v=urllib.parse.urlsplit(sb.get_current_url());page=sb.get_page_source()
+           print('RENEWAL_PATH',v.hostname,v.path,'logout_marker',('/auth/logout/' in page.lower()),'expiry_node',sb.is_element_present('#expiration-date'),'renewal_form',sb.is_element_present('#renewalForm'),'title',sb.get_title()[:80],flush=True)
+           if v.hostname!='blinky.baltichost.online' or v.path!='/manage/server/'+SID+'/renewal' or '/auth/logout/' not in page.lower():raise RuntimeError('Authenticated renewal page not confirmed')
+           if sb.is_element_present('#expiration-date'):print('EXPIRY_TEXT',sb.get_text('#expiration-date')[:100],flush=True)
+          PYCODE
