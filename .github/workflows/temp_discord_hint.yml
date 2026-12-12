@@ -1,0 +1,26 @@
+name: Discord invalid token identity hint
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check identifier hint, no token output
+        env:
+          TOKEN_NAMES: BFLAME_DISCORD_TOKEN,BALTIC_DISCORD_TOKEN,BOTSTABLE_DISCORD_TOKEN
+          BFLAME_DISCORD_TOKEN: ${{ secrets.BFLAME_DISCORD_TOKEN }}
+          BALTIC_DISCORD_TOKEN: ${{ secrets.BALTIC_DISCORD_TOKEN }}
+          BOTSTABLE_DISCORD_TOKEN: ${{ secrets.BOTSTABLE_DISCORD_TOKEN }}
+        run: |
+          python - <<'PYCODE'
+          import os,base64
+          for name in os.environ["TOKEN_NAMES"].split(","):
+           t=os.environ.get(name,"").strip()
+           try:
+            p=t.split(".")[0]; value=base64.urlsafe_b64decode(p+"="*((-len(p))%4)).decode("ascii")
+            if not value.isdigit():raise ValueError()
+            print("FORMAT_HINT",name,"LAIHATE_PREFIX" if value=="1428670211372089406" else "OTHER_PREFIX",flush=True)
+           except Exception: print("FORMAT_HINT",name,"UNDECODABLE",flush=True)
+          PYCODE
