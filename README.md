@@ -15,7 +15,7 @@ workflow 在 main 分支 `.github/workflows/renew_megapanel.yml`。
   `POST renew` 续 `min(7, max_days)` 天续满，续后核实到期时间后移；
   剩余 >3 天打 ⏳ 跳过并注明预计续期时间（到期往前 3 天），
   `max_days < 1` 同样跳过，均不算失败。
-- workflow 每 6 小时跑一次（cron `29 */6 * * *` UTC，错峰），
+- workflow 每天一次跑一次（cron `29 3 * * *` UTC，错峰），
   也可在 Actions 页手动 `workflow_dispatch`。
 - 退出码：全部通过（含窗口未开跳过）为 0，否则 2。
   结尾汇总「📊 单服综合通过 x/y」。
