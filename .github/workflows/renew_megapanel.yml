@@ -1,0 +1,32 @@
+name: MegaPanel Renew
+on:
+  schedule:
+    - cron: '29 */6 * * *'
+  workflow_dispatch:
+concurrency:
+  group: megapanel-renew
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: megapanel
+          persist-credentials: false
+      - name: Run simulated safety tests
+        run: |
+          if ! python3 -m unittest -q test_renew_megapanel.py > /tmp/megapanel-tests.log 2>&1; then
+            cat /tmp/megapanel-tests.log
+            exit 1
+          fi
+          echo 'Simulated tests passed.'
+      - name: Renew MegaPanel servers in window
+        env:
+          MEGAPANEL_API_KEY: ${{ secrets.MEGAPANEL_API_KEY }}
+          MEGAPANEL_EMAIL: ${{ secrets.MEGAPANEL_EMAIL }}
+          MEGAPANEL_PASSWORD: ${{ secrets.MEGAPANEL_PASSWORD }}
+        run: python3 renew_megapanel.py
