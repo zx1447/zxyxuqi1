@@ -4,7 +4,7 @@ name: NexCodea Renew
 # Separate panel step runs even when renewal fails, and only starts NICE if offline.
 on:
   schedule:
-    - cron: '41 */6 * * *'
+    - cron: '17 */4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   renew:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         id: checkout
