@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime
-from renew_nexcodea import expiry_from_text, time_extended, ad_tab_loaded, service_state, cooldown_delay, has_safe_buffer
+from renew_nexcodea import expiry_from_text, time_extended, ad_tab_loaded, service_state, cooldown_delay, has_safe_buffer, stop_on_ambiguous_completion
+from selenium.common.exceptions import TimeoutException
 
 class Tests(unittest.TestCase):
     def test_expiry(self):
@@ -31,6 +32,16 @@ class Tests(unittest.TestCase):
         self.assertIsNone(cooldown_delay(9,8))
         self.assertTrue(has_safe_buffer(12*3600))
         self.assertFalse(has_safe_buffer(12*3600-1))
+    def test_ambiguous_completion_stops_without_retry(self):
+        calls = []
+        def action():
+            calls.append(1)
+            raise TimeoutException('after click')
+        with self.assertRaisesRegex(RuntimeError, '不重试'):
+            stop_on_ambiguous_completion(action)
+        self.assertEqual(len(calls), 1)
+    def test_verified_completion_returned(self):
+        self.assertEqual(stop_on_ambiguous_completion(lambda: 1234), 1234)
     def test_incomplete_rejected(self):
         self.assertFalse(ad_tab_loaded({'ready':'loading','status':200,'visible_text_chars':100,'visible_media':2}))
 

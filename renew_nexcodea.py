@@ -25,7 +25,7 @@ BASE = 'https://clientes.nexcodea.com'
 # The site permits a maximum of 24 hours. Reserve as much as possible while
 # leaving the advertised 30-minute grant available without overfilling.
 TARGET_SECONDS = 23 * 3600 + 30 * 60
-RUN_BUDGET_SECONDS = 11 * 60  # reserve time for the separate panel power check
+RUN_BUDGET_SECONDS = 28 * 60  # 35-minute job leaves time for setup and panel power check
 
 
 def log(message):
@@ -70,7 +70,7 @@ def cooldown_delay(seconds, budget_remaining):
 
 
 def has_safe_buffer(seconds):
-    """Two normal 6-hour schedule intervals, not a guarantee of punctual cron."""
+    """Three normal 4-hour schedule intervals, not a guarantee of punctual cron."""
     return seconds >= 12 * 3600
 
 
@@ -163,6 +163,14 @@ def visible_ad_info(driver):
     ''')
 
 
+def stop_on_ambiguous_completion(action):
+    """Once completion may have been sent, a timeout must never cause a retry."""
+    try:
+        return action()
+    except TimeoutException as exc:
+        raise RuntimeError('完成操作或续后确认超时，结果不明；本轮不重试') from exc
+
+
 def view_one_ad(driver, identifier, name):
     card = find_card(driver, identifier)
     _, _, before_seconds, before_expiry = card_info(card)
@@ -201,23 +209,25 @@ def view_one_ad(driver, identifier, name):
         raise RuntimeError(f'[{name}] 广告标签提前关闭')
     driver.switch_to.window(original)
     WebDriverWait(driver, 60).until(lambda d: d.find_element(By.ID, 'nc-free-continue').is_enabled())
-    driver.find_element(By.ID, 'nc-free-continue').click()
-    # Do not repeat this click if the result is ambiguous: it may have been accepted.
-    WebDriverWait(driver, 25).until(lambda d: d.find_element(By.ID, 'nc-free-step-done').is_displayed())
-    log(f'[{name}] 站点提示: ' + driver.find_element(By.ID, 'nc-free-done-text').text[:150])
-    if popup in driver.window_handles:
-        driver.switch_to.window(popup)
-        driver.close()
-        driver.switch_to.window(original)
-    cards = read_cards(driver)
-    found = [item for item in cards if item[0] == identifier]
-    if len(found) != 1:
-        raise RuntimeError(f'[{name}] 续后卡片无法唯一确认')
-    _, _, after_seconds, after_expiry = found[0]
-    if not time_extended(before_expiry, after_expiry):
-        raise RuntimeError(f'[{name}] 未能确认到期时间延长，不重试完成请求')
-    log(f'✅ [{name}] 到期推进: {before_expiry} → {after_expiry}；剩余 {after_seconds // 60} 分钟')
-    return after_seconds
+    def finish_and_verify():
+        # The click itself or any later operation may time out after acceptance.
+        driver.find_element(By.ID, 'nc-free-continue').click()
+        WebDriverWait(driver, 25).until(lambda d: d.find_element(By.ID, 'nc-free-step-done').is_displayed())
+        log(f'[{name}] 站点提示: ' + driver.find_element(By.ID, 'nc-free-done-text').text[:150])
+        if popup in driver.window_handles:
+            driver.switch_to.window(popup)
+            driver.close()
+            driver.switch_to.window(original)
+        cards = read_cards(driver)
+        found = [item for item in cards if item[0] == identifier]
+        if len(found) != 1:
+            raise RuntimeError(f'[{name}] 续后卡片无法唯一确认')
+        _, _, after_seconds, after_expiry = found[0]
+        if not time_extended(before_expiry, after_expiry):
+            raise RuntimeError(f'[{name}] 未能确认到期时间延长，不重试完成请求')
+        log(f'✅ [{name}] 到期推进: {before_expiry} → {after_expiry}；剩余 {after_seconds // 60} 分钟')
+        return after_seconds
+    return stop_on_ambiguous_completion(finish_and_verify)
 
 
 def service_state(body, name):
