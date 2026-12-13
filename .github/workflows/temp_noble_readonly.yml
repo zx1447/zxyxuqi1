@@ -1,0 +1,25 @@
+name: NobleHost public connectivity check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check public login page only
+        run: |
+          python - <<'PYCODE'
+          import urllib.request, urllib.error, re
+          url='https://game.noblehost.cc/'
+          try:
+            req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'})
+            with urllib.request.urlopen(req,timeout=25) as response:
+              body=response.read(50000).decode('utf-8','replace');status=response.status
+          except urllib.error.HTTPError as e:
+            status=e.code;body=e.read(50000).decode('utf-8','replace')
+          print('PUBLIC_LOGIN_HTTP',status)
+          print('CLOUDFLARE_CHALLENGE', 'Just a moment' in body or 'cf-chl-' in body)
+          m=re.search(r'<title[^>]*>(.*?)</title>',body,re.I|re.S)
+          print('PAGE_TITLE',m.group(1).strip() if m else 'none')
+          PYCODE
