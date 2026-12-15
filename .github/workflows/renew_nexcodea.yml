@@ -1,10 +1,11 @@
 name: NexCodea Renew
 
+# Hourly checks reduce the risk of expiry when GitHub scheduled runs are delayed.
 # Real browser visits the site's ad flow and verifies expiry; no self-dispatch.
 # Separate panel step runs even when renewal fails, and only starts NICE if offline.
 on:
   schedule:
-    - cron: '17 */4 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
