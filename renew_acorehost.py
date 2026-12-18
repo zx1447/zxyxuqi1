@@ -175,8 +175,12 @@ def ensure_running(uuid, listed_suspended):
         code, body = req(f'{EXT}/storage/start', method='POST', body={'server':uuid}, retries=1)
         log(f'  storage/start HTTP {code}')
         if code == 422 and 'storage transfer' in errmsg(body).lower():
-            log('  ❌ 面板要求等待存储转移完成；启动未被接受: ' + errmsg(body)[:160])
-            return False
+            # 2026-12-18 实证：restore 解挂后站点侧存储转移可历时 7h+，
+            # 期间面板明确要求等待（"Wait for the storage transfer to
+            # finish before starting"）。这是站点流程进行中，不是检查失败；
+            # 与挂起+restore 的 pending 同理，按 pending 计，下个周期复查。
+            log('  ⏳ 站点侧存储转移仍在进行，站点要求等待后再启动；按 pending 计（下个周期复查）')
+            return 'pending'
         if code in (200, 204) or 'storage transfer' in errmsg(body).lower():
             if wait_running(uuid): return True
             log('  ❌ 启动或存储传输后未确认非停止')
@@ -259,14 +263,17 @@ def inspect_server(server):
     if isinstance(latest.get('is_suspended'), bool):
         suspended = latest['is_suspended']
     try:
-        state_ok = ensure_running(uuid, suspended)
+        state_res = ensure_running(uuid, suspended)
     except Exception as e:
         log(f'  ❌ 运行状态检查异常: {type(e).__name__}')
-        state_ok = False
+        state_res = False
+    transfer_pending = state_res == 'pending'
+    state_ok = state_res is True
     ok = renew_ok and state_ok
-    # 挂起 + restore 已受理 = 站点侧流程进行中（存储转移/窗口未到），本回合不判失败
-    row_ok = ok or pending
-    return row_ok, (uuid[:8], name, '✅' if row_ok else '❌', f'续期={renew_state}, 非停止={state_ok}, restore={pending}'), pending
+    # 挂起+restore 或 存储转移进行中 = 站点侧流程未完（站点明确要求等待），
+    # 本回合不判失败，如实标记 pending
+    row_ok = ok or pending or transfer_pending
+    return row_ok, (uuid[:8], name, '✅' if row_ok else '❌', f'续期={renew_state}, 非停止={state_ok}, restore={pending}, transfer={transfer_pending}'), pending or transfer_pending
 
 
 def pass_once():
