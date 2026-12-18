@@ -33,7 +33,7 @@ class TestAcore(unittest.TestCase):
    self.assertTrue(a.ensure_running('id',False));self.assertEqual(req.call_args.kwargs['body'],{'server':'id'})
  def test_no_repeat_when_transfer(self):
   with patch.object(a,'get_state',return_value=('offline',0,0)),patch.object(a,'wait_running',return_value=False),patch.object(a,'req',return_value=(422,{'message':'Wait for the storage transfer'})) as req:
-   self.assertFalse(a.ensure_running('id',False));req.assert_called_once()
+   self.assertEqual(a.ensure_running('id',False),'pending');req.assert_called_once()
  def test_suspended_409_classified(self):
   with patch.object(a,'req',return_value=(409,{'errors':['server is suspended']})):
    self.assertEqual(a.get_state('id'),('suspended',0,0))
@@ -42,7 +42,12 @@ class TestAcore(unittest.TestCase):
    self.assertEqual(a.get_state('id'),('?',0,0))
  def test_suspended_start_once_even_when_expiry_unknown(self):
   with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'wait_running') as wait,patch.object(a,'req',return_value=(422,{'message':'Wait for the storage transfer to finish before starting'})) as req:
-   self.assertFalse(a.ensure_running('id',True));req.assert_called_once();wait.assert_not_called()
+   self.assertEqual(a.ensure_running('id',True),'pending');req.assert_called_once();wait.assert_not_called()
+ def test_transfer_pending_counts_as_pass(self):
+  # 2026-12-18 实证场景：restore 后存储转移进行中，启动被站点要求等待；
+  # renew 未到窗口（not_due）+ transfer pending → 本回合按通过计，不误报
+  with patch.object(a,'get_details',return_value={}),patch.object(a,'get_state',return_value=('offline',0,0)),patch.object(a,'wait_running',return_value=False),patch.object(a,'req',return_value=(422,{'message':'Wait for the storage transfer to finish before starting'})) as req:
+   ok,row,pending=a.inspect_server({'uuid':'1','name':'nice'});self.assertTrue(ok);self.assertTrue(pending)
  def test_disagreement_does_not_start(self):
   with patch.object(a,'get_state',return_value=('suspended',0,0)),patch.object(a,'req') as req:
    self.assertFalse(a.ensure_running('id',False));req.assert_not_called()
