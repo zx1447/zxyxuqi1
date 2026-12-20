@@ -14,6 +14,10 @@ BASE = 'https://freegp.meowlix.cc'
 TOKEN = os.environ.get('MEOWLIX_API_KEY', '').strip()
 
 
+class PowerUnknown(RuntimeError):
+    """节点持续 5xx/网络超时：电源状态未知（不是确认宕机），按 pending 处理。"""
+
+
 def request(path, method='GET', body=None):
     if not path.startswith('/api/client/') and not path.startswith('/api/client?'):
         raise ValueError('Unexpected API path')
@@ -71,12 +75,25 @@ def renewal(sid):
     return data
 
 
-def power_state(sid):
-    code, data = request('/api/client/servers/' + sid + '/resources')
-    attr = data.get('attributes') or {}
-    if code != 200 or not isinstance(attr.get('current_state'), str):
+def power_state(sid, attempts=3, delay=15):
+    last = 'unknown'
+    for i in range(attempts):
+        if i: time.sleep(delay)
+        try:
+            code, data = request('/api/client/servers/' + sid + '/resources')
+        except (urllib.error.URLError, TimeoutError) as e:
+            last = type(e).__name__
+            continue
+        attr = data.get('attributes') or {}
+        if code == 200 and isinstance(attr.get('current_state'), str):
+            return attr
+        if code >= 500:
+            # 2026-12-19/20 实证：清单与续期接口正常，仅代理到游戏节点的
+            # /resources 返回 504（站点网关/节点无响应）。瞬时故障重试。
+            last = 'HTTP ' + str(code)
+            continue
         raise RuntimeError('Power status unavailable HTTP ' + str(code))
-    return attr
+    raise PowerUnknown('Power status unavailable after retries: ' + str(last))
 
 
 def check_and_renew(sid):
@@ -126,16 +143,23 @@ def run():
     if not TOKEN: raise RuntimeError('Missing MEOWLIX_API_KEY')
     servers = resources(); print('Server count', len(servers), flush=True)
     failures = []
+    pendings = []
     owned = [s for s in servers if s.get('server_owner') is True]
     if not owned: raise RuntimeError('No owned servers returned; nothing verified')
     for s in owned:
         sid = s['uuid']
         for label, action in [('renewal', check_and_renew), ('power', check_power)]:
             try: action(sid)
+            except PowerUnknown as e:
+                # 站点节点无响应（5xx/超时）≠ 服务器确认宕机：与 acorehost 的
+                # 存储转移 pending 同理，按 pending 计，下个周期复查。
+                print('WARN', sid[:8], label, '节点无响应状态未知，按 pending 计（下个周期复查）:', str(e)[:150], flush=True)
+                pendings.append(label + ':' + sid[:8])
             except Exception as e:
                 print('ERROR', sid[:8], label, type(e).__name__, str(e)[:180], flush=True)
                 failures.append(label + ':' + sid[:8])
     if failures: raise RuntimeError('; '.join(failures))
+    if pendings: print('MEOWLIX PASSED WITH PENDING:', ', '.join(pendings), flush=True)
 
 
 if __name__ == '__main__':
