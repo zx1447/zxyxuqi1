@@ -43,4 +43,29 @@ class Tests(unittest.TestCase):
  def test_power_checked_when_renewal_fails(self,r,ren,power):
   with self.assertRaises(RuntimeError):m.run()
   power.assert_called_once()
+ @patch.object(m.time,'sleep')
+ @patch.object(m,'request',side_effect=[(504,{}),(504,{}),(200,{'attributes':{'current_state':'running','is_suspended':False}})])
+ def test_power_retries_5xx_then_ok(self,r,s):
+  self.assertEqual(m.power_state(SID)['current_state'],'running');self.assertEqual(r.call_count,3)
+ @patch.object(m.time,'sleep')
+ @patch.object(m,'request',side_effect=[(504,{}),(504,{}),(504,{})])
+ def test_power_persistent_5xx_is_unknown(self,r,s):
+  with self.assertRaises(m.PowerUnknown):m.power_state(SID)
+  self.assertEqual(r.call_count,3)
+ @patch.object(m.time,'sleep')
+ @patch.object(m,'request',return_value=(404,{}))
+ def test_power_4xx_no_retry(self,r,s):
+  with self.assertRaises(RuntimeError):m.power_state(SID)
+  self.assertEqual(r.call_count,1)
+ @patch.object(m,'check_power',side_effect=m.PowerUnknown('node down'))
+ @patch.object(m,'check_and_renew')
+ @patch.object(m,'resources',return_value=[{'uuid':SID,'server_owner':True}])
+ @patch.object(m,'TOKEN','test')
+ def test_run_pending_power_only_passes(self,r,ren,power):m.run()
+ @patch.object(m,'check_power',side_effect=m.PowerUnknown('x'))
+ @patch.object(m,'check_and_renew',side_effect=RuntimeError('renew err'))
+ @patch.object(m,'resources',return_value=[{'uuid':SID,'server_owner':True}])
+ @patch.object(m,'TOKEN','test')
+ def test_renewal_failure_still_fails_with_pending_power(self,r,ren,power):
+  with self.assertRaises(RuntimeError):m.run()
 if __name__=='__main__':unittest.main()
