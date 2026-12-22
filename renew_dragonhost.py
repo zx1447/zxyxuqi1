@@ -209,9 +209,19 @@ def main() -> int:
     )
     if not success:
         message = error_message(renewed)
-        # 服务端在“最后一天”边界之前会返回 HTTP 500；这不是账号或脚本故障。
-        if "only renew on the last day" in message.lower():
-            print(f"ℹ️ 服务端仍判定未到最后一天，等待下一次检查：{message}", flush=True)
+        lowered = message.lower()
+        # 服务端在窗口未开时会拒绝续期；2026-12-22 实证两种形态：
+        # HTTP 500 + 英文 "only renew on the last day"，
+        # HTTP 200 + 俄语 "Продление откроется, когда останется 0 дней аренды"
+        #（还剩 1 天时点续期，站点要求等到 0 天）。两种都是"太早"，不是故障。
+        too_early = (
+            "only renew on the last day" in lowered
+            or "продление откроется" in lowered
+            or "renewal will open" in lowered
+            or "when 0 days" in lowered
+        )
+        if too_early:
+            print(f"ℹ️ 站点判定续期窗口未开，等待下一次检查：{message[:80]}", flush=True)
             state.update({"last_status": "server_says_too_early", "last_error": message})
             save_state(state)
             return 0
