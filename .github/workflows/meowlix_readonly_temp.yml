@@ -1,0 +1,54 @@
+name: Meowlix temporary read-only inspection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: meowlix
+          persist-credentials: false
+      - name: Read-only server discovery
+        env:
+          MEOWLIX_API_KEY: ${{ secrets.MEOWLIX_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import meowlix_renew as m
+          import urllib.parse
+          if not m.TOKEN:
+              raise RuntimeError('Missing API key')
+          all_rows = []
+          for page in range(1, 101):
+              code, data = m.request('/api/client?' + urllib.parse.urlencode({'page': page, 'per_page': 100}))
+              print('LIST HTTP', code, 'PAGE', page, flush=True)
+              rows = data.get('data')
+              if code != 200 or not isinstance(rows, list):
+                  raise RuntimeError('Server list unavailable')
+              all_rows.extend(rows)
+              pages = int(((data.get('meta') or {}).get('pagination') or {}).get('total_pages') or 1)
+              if page >= pages:
+                  break
+          else:
+              raise RuntimeError('Too many pages')
+          print('SERVER COUNT', len(all_rows), flush=True)
+          for row in all_rows:
+              a = row.get('attributes') or {}
+              sid = a.get('uuid') or ''
+              print('SERVER', str(a.get('name', ''))[:100], 'ID', sid[:8], 'OWNER', a.get('server_owner'), flush=True)
+              if not sid:
+                  continue
+              try:
+                  r = m.renewal(sid)
+                  print('RENEWAL', sid[:8], 'AT', r.get('renewAt'), 'RENEWABLE', r.get('renewable'), 'SUSPENDED', r.get('suspended'), flush=True)
+              except Exception as e:
+                  print('RENEWAL CHECK ERROR', sid[:8], type(e).__name__, str(e)[:100], flush=True)
+              try:
+                  r = m.power_state(sid)
+                  print('POWER', sid[:8], r.get('current_state'), 'SUSPENDED', r.get('is_suspended'), flush=True)
+              except Exception as e:
+                  print('POWER CHECK ERROR', sid[:8], type(e).__name__, str(e)[:100], flush=True)
+          PY
