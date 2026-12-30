@@ -22,7 +22,8 @@ jobs:
         with:
           ref: hostrix
           persist-credentials: false
-      - run: python3 -m pip install -q requests beautifulsoup4
+      - run: python3 -m pip install -q requests beautifulsoup4 playwright
+      - run: python3 -m playwright install --with-deps chromium
       - name: Renew and check all servers
         env:
           HOSTRIX_USER: ${{ secrets.HOSTRIX_USER }}
